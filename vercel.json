@@ -3,14 +3,9 @@
   "framework": "vite",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
-  "cleanUrls": true,
   "rewrites": [
     {
-      "source": "/api/(.*)",
-      "destination": "/api/$1"
-    },
-    {
-      "source": "/((?!api/|assets/|src/assets/|favicon\\.svg|robots\\.txt).*)",
+      "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
   ],
