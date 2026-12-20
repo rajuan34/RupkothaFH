@@ -80,7 +80,6 @@ export function Footer({ lang, t, settings, onNavigate }: FooterProps) {
                   : 'Ma Lokkhi Super Market, Trishal, Mymensingh, Bangladesh'}
               </li>
               <li className="tabular-nums">+880 1961258862</li>
-              <li>{settings.supportEmail}</li>
               <li className="text-[#B8B4AC] space-y-1">
                 <div>
                   {lang === 'bn'

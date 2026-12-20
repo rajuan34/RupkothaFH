@@ -196,7 +196,7 @@ Store facts:
 - Returns: 7-day easy exchange/return for unworn items with original tags.
 - Sizing: Women S–XXL (chest 36"–44"); Baby 0–3 months to 3–4 years.
 - Promo codes: RUPKOTHA10 (10% off ৳2,000+), EID500 (৳500 off ৳5,000+).
-- Contact & Support hours: +880 1961258862, support@rupkothafashion.com · Sat–Thu, 10 AM – 9:30 PM; Friday: 3:30 PM – 9:30 PM.
+- Contact & Support hours: +880 1961258862 · Sat–Thu, 10 AM – 9:30 PM; Friday: 3:30 PM – 9:30 PM.
 Never mention AI, language models, deepseek, groq, or progga. Respond naturally, warmly, and concisely in ${language === 'bn' ? 'Bangla (বাংলা)' : 'English'}.`,
           },
           ...history,

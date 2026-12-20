@@ -12,7 +12,7 @@ interface InvoiceModalProps {
   onClose: () => void;
 }
 
-export function InvoiceModal({ order, settings, lang, t, onClose }: InvoiceModalProps) {
+export function InvoiceModal({ order, lang, t, onClose }: InvoiceModalProps) {
   return (
     <div
       className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto print-only-area"
@@ -25,7 +25,7 @@ export function InvoiceModal({ order, settings, lang, t, onClose }: InvoiceModal
           <div>
             <h2 className="font-serif text-2xl font-normal text-[#141413]">{t.brandFull}</h2>
             <p className="text-xs text-[#66635D] mt-1">
-              Ma Lokkhi Super Market, Trishal, Mymensingh · +880 1961258862 · {settings.supportEmail}
+              Ma Lokkhi Super Market, Trishal, Mymensingh · +880 1961258862
             </p>
           </div>
           <div className="flex items-start gap-4">
