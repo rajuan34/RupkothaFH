@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
-import { doc, writeBatch } from 'firebase/firestore';
-import { User } from 'firebase/auth';
 import { AlertCircle, ArrowLeft, Check, Copy } from 'lucide-react';
 import {
   AdvancePaymentMethod,
+  AuthUser,
   BANGLADESH_DISTRICTS,
   COD_ADVANCE_AMOUNT,
   CartItem,
@@ -23,7 +22,7 @@ import {
   isValidBDPhone,
   normalizePhone,
 } from '../utils/validation';
-import { db } from '../lib/firebase';
+import { submitOrderToSupabase } from '../lib/supabase';
 import { SafeImage } from './SafeImage';
 import { BanglaQrCard } from './BanglaQrCard';
 
@@ -31,7 +30,7 @@ interface CheckoutViewProps {
   lang: Language;
   t: TranslationSet;
   settings: WebsiteSettings;
-  user: User | null;
+  user: AuthUser | null;
   cart: CartItem[];
   deliveryLocation: 'dhaka' | 'outside';
   setDeliveryLocation: (loc: 'dhaka' | 'outside') => void;
@@ -213,11 +212,8 @@ export function CheckoutView({
     };
 
     try {
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'orders', orderId), newOrder);
-      batch.set(doc(db, 'orderTracking', orderId), trackingDoc);
-      await batch.commit();
-      onOrderComplete(newOrder, true);
+      const synced = await submitOrderToSupabase(newOrder, trackingDoc);
+      onOrderComplete(newOrder, synced);
     } catch (error) {
       console.warn('Order saved locally; cloud sync unavailable:', error);
       onOrderComplete(newOrder, false);

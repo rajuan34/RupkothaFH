@@ -1,8 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { User } from 'firebase/auth';
-import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
+import { useCallback, useEffect, useState } from 'react';
 import {
   AppView,
+  AuthUser,
   CartItem,
   CategoryFilter,
   Coupon,
@@ -15,7 +14,14 @@ import {
 import { INITIAL_COUPONS, INITIAL_PRODUCTS, INITIAL_SETTINGS } from './data/catalog';
 import { translations } from './utils/translations';
 import { calculateDiscount, formatBDT } from './utils/validation';
-import { auth, db, isAdminUser } from './lib/firebase';
+import {
+  fetchOrdersFromSupabase,
+  fetchStorefrontFromSupabase,
+  isAdminUser,
+  refreshCurrentUser,
+  supabase,
+  toAuthUser,
+} from './lib/supabase';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastContainer } from './components/Toast';
 import { Header } from './components/Header';
@@ -90,7 +96,7 @@ function StorefrontApp() {
     readLocalStorage<string[]>('rupkotha_wishlist', [])
   );
 
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
 
   // WordPress-style admin session stored strictly in React memory (never localStorage/sessionStorage)
@@ -135,17 +141,34 @@ function StorefrontApp() {
   }, [orders]);
 
   useEffect(() => {
-    const unsub = auth.onAuthStateChanged((nextUser) => {
-      setUser(nextUser);
+    if (!supabase) {
+      setAuthReady(true);
+      return;
+    }
+
+    let active = true;
+    supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      setUser(toAuthUser(data.session?.user ?? null));
       setAuthReady(true);
     });
-    return unsub;
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
+      setUser(toAuthUser(session?.user ?? null));
+      setAuthReady(true);
+    });
+
+    return () => {
+      active = false;
+      authListener.subscription.unsubscribe();
+    };
   }, []);
 
   const refreshAuth = useCallback(async () => {
-    if (!auth.currentUser) return;
-    await auth.currentUser.reload();
-    setUser(auth.currentUser);
+    const nextUser = await refreshCurrentUser();
+    setUser(nextUser);
+    return nextUser;
   }, []);
 
   const persistLocalAdmin = useCallback(
@@ -177,63 +200,41 @@ function StorefrontApp() {
     notify('info', lang === 'bn' ? 'অ্যাডমিন প্যানেল থেকে লগ আউট হয়েছে।' : 'Signed out of admin.');
   }, [lang, notify]);
 
-  // Load public catalog, coupons, and settings cleanly with bounded queries
+  // Load public catalog, coupons, and settings cleanly from Supabase
   useEffect(() => {
     if (!authReady) return;
     let active = true;
 
     async function loadStorefront() {
-      try {
-        const prodQuery = isCloudAdmin
-          ? query(collection(db, 'products'), limit(100))
-          : query(collection(db, 'products'), where('published', '==', true), limit(100));
-        const prodSnap = await getDocs(prodQuery);
-        if (active && !prodSnap.empty) {
-          const loaded = prodSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Product));
-          setProducts(loaded);
-        }
-      } catch {
-        // Keep bundled/local catalog gracefully if Firestore is unseeded or rules restrict read
-      }
+      const remote = await fetchStorefrontFromSupabase(isCloudAdmin);
+      if (!active) return;
 
-      try {
-        const coupQuery = isCloudAdmin
-          ? query(collection(db, 'coupons'), limit(50))
-          : query(collection(db, 'coupons'), where('active', '==', true), limit(50));
-        const coupSnap = await getDocs(coupQuery);
-        if (active && !coupSnap.empty) {
-          const loaded = coupSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Coupon));
-          setCoupons(loaded);
-        }
-      } catch {
-        // Keep initial/local coupons gracefully
+      if (remote.products) {
+        setProducts(remote.products);
       }
-
-      try {
-        const settingsSnap = await getDoc(doc(db, 'settings', 'main'));
-        if (active && settingsSnap.exists()) {
-          const remote = settingsSnap.data() as Partial<WebsiteSettings>;
-          setSettings((prev) => {
-            const merged = { ...prev, ...remote };
-            if (!merged.merchantPhone || merged.merchantPhone === '01700-000000') {
-              merged.merchantPhone = INITIAL_SETTINGS.merchantPhone;
-            }
-            if (merged.dhakaDeliveryFee === 80 && merged.outsideDhakaDeliveryFee === 150) {
-              merged.dhakaDeliveryFee = 160;
-              merged.outsideDhakaDeliveryFee = 160;
-              merged.freeDeliveryThreshold = 0;
-              merged.deliveryInfo = INITIAL_SETTINGS.deliveryInfo;
-              merged.deliveryInfoBn = INITIAL_SETTINGS.deliveryInfoBn;
-            }
-            if (merged.aboutUs?.includes('Dhanmondi') || merged.aboutUsBn?.includes('ধানমন্ডি')) {
-              merged.aboutUs = INITIAL_SETTINGS.aboutUs;
-              merged.aboutUsBn = INITIAL_SETTINGS.aboutUsBn;
-            }
-            return merged;
-          });
-        }
-      } catch {
-        // Keep initial/local settings gracefully
+      if (remote.coupons) {
+        setCoupons(remote.coupons);
+      }
+      if (remote.settings) {
+        const remoteSettings = remote.settings;
+        setSettings((prev) => {
+          const merged = { ...prev, ...remoteSettings };
+          if (!merged.merchantPhone || merged.merchantPhone === '01700-000000') {
+            merged.merchantPhone = INITIAL_SETTINGS.merchantPhone;
+          }
+          if (merged.dhakaDeliveryFee === 80 && merged.outsideDhakaDeliveryFee === 150) {
+            merged.dhakaDeliveryFee = 160;
+            merged.outsideDhakaDeliveryFee = 160;
+            merged.freeDeliveryThreshold = 0;
+            merged.deliveryInfo = INITIAL_SETTINGS.deliveryInfo;
+            merged.deliveryInfoBn = INITIAL_SETTINGS.deliveryInfoBn;
+          }
+          if (merged.aboutUs?.includes('Dhanmondi') || merged.aboutUsBn?.includes('ধানমন্ডি')) {
+            merged.aboutUs = INITIAL_SETTINGS.aboutUs;
+            merged.aboutUsBn = INITIAL_SETTINGS.aboutUsBn;
+          }
+          return merged;
+        });
       }
     }
 
@@ -250,18 +251,12 @@ function StorefrontApp() {
 
     async function loadOrders() {
       try {
-        const ordQuery = isCloudAdmin
-          ? query(collection(db, 'orders'), limit(100))
-          : query(collection(db, 'orders'), where('userId', '==', user!.uid), limit(50));
-        const ordSnap = await getDocs(ordQuery);
-        if (active && !ordSnap.empty) {
-          const loaded = ordSnap.docs
-            .map((d) => ({ id: d.id, ...d.data() } as Order))
-            .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        const loaded = await fetchOrdersFromSupabase(user!, isCloudAdmin);
+        if (active && loaded && loaded.length > 0) {
           setOrders(loaded);
         }
       } catch {
-        // Silently preserve local order history if permissions aren't yet deployed
+        // Silently preserve local order history if Supabase isn't configured yet
       }
     }
 

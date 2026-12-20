@@ -67,8 +67,8 @@ export function SupportWidget({ isOpen, setIsOpen, lang, t }: SupportWidgetProps
         typeof data?.reply === 'string' && data.reply.trim()
           ? data.reply.trim()
           : lang === 'bn'
-          ? 'দুঃখিত, এই মুহূর্তে উত্তর দিতে সমস্যা হচ্ছে। অনুগ্রহ করে +880 1700-000000 নম্বরে যোগাযোগ করুন।'
-          : 'Sorry, we could not send a reply right now. Please call +880 1700-000000 for immediate help.';
+          ? 'দুঃখিত, এই মুহূর্তে উত্তর দিতে সমস্যা হচ্ছে। অনুগ্রহ করে +880 1961258862 নম্বরে যোগাযোগ করুন।'
+          : 'Sorry, we could not send a reply right now. Please call +880 1961258862 for immediate help.';
 
       setMessages((prev) => [...prev, { role: 'assistant', text: reply }]);
     } catch {

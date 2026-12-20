@@ -10,6 +10,10 @@ import {
   handleAdminSetup,
   verifyAdminToken,
 } from './api/_lib/adminAuth.ts';
+import {
+  fetchAdminSnapshot,
+  handleAdminStoreMutation,
+} from './api/_lib/supabaseAdmin.ts';
 
 dotenv.config();
 
@@ -20,7 +24,7 @@ async function startServer() {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '64kb' }));
+  app.use(express.json({ limit: '512kb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true });
@@ -58,6 +62,28 @@ async function startServer() {
       return;
     }
     res.json({ valid: true, username: verified.username });
+  });
+
+  app.get('/api/admin/store', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const verified = verifyAdminToken(req.headers.authorization);
+    if (!verified.valid) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    const result = await fetchAdminSnapshot();
+    res.status(result.status).json(result.payload);
+  });
+
+  app.post('/api/admin/store', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const verified = verifyAdminToken(req.headers.authorization);
+    if (!verified.valid) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    const result = await handleAdminStoreMutation((req.body || {}) as Record<string, unknown>);
+    res.status(result.status).json(result.payload);
   });
 
   const isProd = process.env.NODE_ENV === 'production';

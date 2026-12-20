@@ -1,14 +1,20 @@
 import React, { useState } from 'react';
-import { User } from 'firebase/auth';
 import { FileText, RefreshCw } from 'lucide-react';
-import { Language, Order, Product } from '../types';
+import { AuthUser, Language, Order, Product } from '../types';
 import { getStatusLabel, TranslationSet } from '../utils/translations';
 import { formatBDT } from '../utils/validation';
-import { logOut, sendEmailVerification, signInWithGoogle } from '../lib/firebase';
+import {
+  isSupabaseConfigured,
+  logOut,
+  resendVerificationEmail,
+  signInWithEmailPassword,
+  signInWithGoogle,
+  signUpWithEmailPassword,
+} from '../lib/supabase';
 import { SafeImage } from './SafeImage';
 
 interface CustomerAccountViewProps {
-  user: User | null;
+  user: AuthUser | null;
   orders: Order[];
   products: Product[];
   wishlist: string[];
@@ -17,7 +23,7 @@ interface CustomerAccountViewProps {
   onViewInvoice: (order: Order) => void;
   onSelectProduct: (product: Product) => void;
   onNotify: (type: 'success' | 'error' | 'info', text: string) => void;
-  onRefreshAuth: () => Promise<void>;
+  onRefreshAuth: () => Promise<AuthUser | null>;
 }
 
 export function CustomerAccountView({
@@ -32,16 +38,46 @@ export function CustomerAccountView({
   onNotify,
   onRefreshAuth,
 }: CustomerAccountViewProps) {
+  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [sendingVerification, setSendingVerification] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
 
   const savedProducts = products.filter((p) => wishlist.includes(p.id));
 
-  const handleSignIn = async () => {
+  const handleEmailAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanEmail = email.trim();
+    if (!cleanEmail || password.length < 6) {
+      onNotify(
+        'error',
+        lang === 'bn'
+          ? 'সঠিক ইমেল এবং কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন।'
+          : 'Enter a valid email and a password of at least 6 characters.'
+      );
+      return;
+    }
+
     setSigningIn(true);
     try {
-      await signInWithGoogle();
+      if (authMode === 'signin') {
+        await signInWithEmailPassword(cleanEmail, password);
+        onNotify('success', lang === 'bn' ? 'সফলভাবে সাইন ইন হয়েছে।' : 'Signed in successfully.');
+      } else {
+        const res = await signUpWithEmailPassword(cleanEmail, password, fullName.trim());
+        onNotify(
+          'success',
+          res.needsEmailConfirm
+            ? t.verificationSent
+            : lang === 'bn'
+            ? 'একাউন্ট তৈরি হয়েছে!'
+            : 'Account created and signed in.'
+        );
+      }
+      setPassword('');
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unable to sign in.';
       onNotify('error', message);
@@ -50,11 +86,22 @@ export function CustomerAccountView({
     }
   };
 
+  const handleGoogleSignIn = async () => {
+    setSigningIn(true);
+    try {
+      await signInWithGoogle();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to sign in with Google.';
+      onNotify('error', message);
+      setSigningIn(false);
+    }
+  };
+
   const handleSendVerification = async () => {
-    if (!user) return;
+    if (!user?.email) return;
     setSendingVerification(true);
     try {
-      await sendEmailVerification(user);
+      await resendVerificationEmail(user.email);
       onNotify('success', t.verificationSent);
     } catch (error) {
       const message =
@@ -68,10 +115,12 @@ export function CustomerAccountView({
   const handleRefreshStatus = async () => {
     setRefreshing(true);
     try {
-      await onRefreshAuth();
+      const refreshed = await onRefreshAuth();
       onNotify(
         'info',
-        user?.emailVerified ? `${t.emailVerification}: ${t.verified}` : `${t.emailVerification}: ${t.unverified}`
+        refreshed?.emailVerified
+          ? `${t.emailVerification}: ${t.verified}`
+          : `${t.emailVerification}: ${t.unverified}`
       );
     } finally {
       setRefreshing(false);
@@ -90,16 +139,7 @@ export function CustomerAccountView({
           </p>
         </div>
 
-        {!user ? (
-          <button
-            type="button"
-            disabled={signingIn}
-            onClick={handleSignIn}
-            className="h-11 px-6 bg-[#141413] text-white text-xs font-medium tracking-wide hover:bg-[#2A2927] disabled:bg-[#66635D] whitespace-nowrap self-start sm:self-auto"
-          >
-            {signingIn ? t.loading : t.signInWithGoogle}
-          </button>
-        ) : (
+        {user && (
           <button
             type="button"
             onClick={() => logOut()}
@@ -109,6 +149,116 @@ export function CustomerAccountView({
           </button>
         )}
       </div>
+
+      {/* Sign In / Create Account */}
+      {!user && (
+        <section className="bg-white border border-[#E6E3DD] p-6 sm:p-8 max-w-lg space-y-5">
+          <div className="flex items-center gap-4 border-b border-[#E6E3DD] pb-3">
+            <button
+              type="button"
+              onClick={() => setAuthMode('signin')}
+              className={`text-xs font-medium pb-1 border-b-2 transition-colors ${
+                authMode === 'signin'
+                  ? 'border-[#141413] text-[#141413]'
+                  : 'border-transparent text-[#66635D] hover:text-[#141413]'
+              }`}
+            >
+              {lang === 'bn' ? 'সাইন ইন' : 'Sign In'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setAuthMode('signup')}
+              className={`text-xs font-medium pb-1 border-b-2 transition-colors ${
+                authMode === 'signup'
+                  ? 'border-[#141413] text-[#141413]'
+                  : 'border-transparent text-[#66635D] hover:text-[#141413]'
+              }`}
+            >
+              {lang === 'bn' ? 'নতুন একাউন্ট' : 'Create Account'}
+            </button>
+          </div>
+
+          <form onSubmit={handleEmailAuth} className="space-y-4">
+            {authMode === 'signup' && (
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-[#141413]">{t.fullName}</label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Nusrat Jahan"
+                  className="w-full h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm"
+                />
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-[#141413]">
+                {lang === 'bn' ? 'ইমেল' : 'Email'}
+              </label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="w-full h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-[#141413]">
+                {t.adminPassword}
+              </label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••"
+                className="w-full h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <button
+                type="submit"
+                disabled={signingIn || !isSupabaseConfigured}
+                className="h-10 px-6 bg-[#141413] text-white text-xs font-medium hover:bg-[#2A2927] disabled:bg-[#66635D]"
+              >
+                {signingIn
+                  ? t.loading
+                  : authMode === 'signin'
+                  ? lang === 'bn'
+                    ? 'সাইন ইন'
+                    : 'Sign In'
+                  : lang === 'bn'
+                  ? 'একাউন্ট তৈরি করুন'
+                  : 'Create Account'}
+              </button>
+
+              <button
+                type="button"
+                disabled={signingIn || !isSupabaseConfigured}
+                onClick={handleGoogleSignIn}
+                className="h-10 px-5 border border-[#E6E3DD] bg-white text-[#141413] text-xs font-medium hover:border-[#141413] disabled:opacity-50"
+              >
+                {t.signInWithGoogle}
+              </button>
+            </div>
+
+            {!isSupabaseConfigured && (
+              <p className="text-xs text-[#66635D] leading-relaxed">
+                {lang === 'bn'
+                  ? 'ডাটাবেস সংযোগ (Supabase) এখনো সেট করা হয়নি; আপনি অতিথি হিসেবেই অর্ডার ও ট্র্যাক করতে পারবেন।'
+                  : 'Cloud account sync will activate once Supabase environment variables are configured. Guest checkout and order tracking are ready now.'}
+              </p>
+            )}
+          </form>
+        </section>
+      )}
 
       {/* Email Verification */}
       {user && (

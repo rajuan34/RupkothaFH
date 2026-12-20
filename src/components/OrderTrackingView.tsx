@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { doc, getDoc } from 'firebase/firestore';
 import { Check, Search } from 'lucide-react';
 import {
   Language,
@@ -9,7 +8,7 @@ import {
 } from '../types';
 import { getStatusLabel, TranslationSet } from '../utils/translations';
 import { formatBDT, isValidOrderId } from '../utils/validation';
-import { db } from '../lib/firebase';
+import { lookupTrackingInSupabase } from '../lib/supabase';
 
 interface OrderTrackingViewProps {
   orders: Order[];
@@ -54,11 +53,11 @@ export function OrderTrackingView({ orders, lang, t }: OrderTrackingViewProps) {
         return;
       }
 
-      // Direct non-PII single-document lookup in Firestore
+      // Direct non-PII single-order lookup in Supabase via RPC
       if (isValidOrderId(cleaned)) {
-        const snap = await getDoc(doc(db, 'orderTracking', cleaned));
-        if (snap.exists()) {
-          setResult(snap.data() as OrderTracking);
+        const tracked = await lookupTrackingInSupabase(cleaned);
+        if (tracked) {
+          setResult(tracked);
           return;
         }
       }

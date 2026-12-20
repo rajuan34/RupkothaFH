@@ -1,9 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { doc, setDoc, deleteDoc, writeBatch } from 'firebase/firestore';
-import { User } from 'firebase/auth';
 import { FileText, LogOut, Pencil, Plus, Trash2 } from 'lucide-react';
 import {
   ALL_ORDER_STATUSES,
+  AuthUser,
   BABY_SUBCATEGORIES,
   Coupon,
   Language,
@@ -17,13 +16,20 @@ import {
 } from '../types';
 import { getStatusLabel, getSubcategoryLabel, TranslationSet } from '../utils/translations';
 import { formatBDT, sanitizeUrl } from '../utils/validation';
-import { db, isAdminUser } from '../lib/firebase';
+import {
+  couponToRow,
+  isAdminUser,
+  productToRow,
+  settingsToRow,
+  supabase,
+  trackingToRow,
+} from '../lib/supabase';
 import { INITIAL_COUPONS, INITIAL_PRODUCTS, INITIAL_SETTINGS } from '../data/catalog';
 import { SafeImage } from './SafeImage';
 import { AdminLoginView, AdminSession } from './AdminLoginView';
 
 interface AdminDashboardProps {
-  user: User | null;
+  user: AuthUser | null;
   adminSession: AdminSession | null;
   onAdminLogin: (session: AdminSession) => void;
   onAdminLogout: () => void;
@@ -111,11 +117,64 @@ export function AdminDashboard({
   // Settings draft state
   const [settingsDraft, setSettingsDraft] = useState<WebsiteSettings>(settings);
 
+  const [serverSyncActive, setServerSyncActive] = useState(false);
+
   useEffect(() => {
     setSettingsDraft(settings);
   }, [settings]);
 
   const isCloudAdmin = isAdminUser(user);
+  const cloudSyncReady = serverSyncActive || isCloudAdmin;
+
+  useEffect(() => {
+    if (!adminSession?.token) {
+      setServerSyncActive(false);
+      return;
+    }
+    let active = true;
+    fetch('/api/admin/store', {
+      headers: { Authorization: `Bearer ${adminSession.token}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        setServerSyncActive(Boolean(data.configured));
+        if (Array.isArray(data.products) && data.products.length > 0) {
+          setProducts(data.products as Product[]);
+        }
+        if (Array.isArray(data.coupons) && data.coupons.length > 0) {
+          setCoupons(data.coupons as Coupon[]);
+        }
+        if (Array.isArray(data.orders) && data.orders.length > 0) {
+          setOrders(data.orders as Order[]);
+        }
+      })
+      .catch(() => {
+        // Gracefully preserve local admin view when server DB is not configured yet
+      });
+    return () => {
+      active = false;
+    };
+  }, [adminSession?.token, setCoupons, setOrders, setProducts]);
+
+  const postAdminSync = async (payload: Record<string, unknown>): Promise<boolean> => {
+    if (!adminSession?.token) return false;
+    try {
+      const res = await fetch('/api/admin/store', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminSession.token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) return false;
+      const data = (await res.json()) as { synced?: boolean };
+      return Boolean(data?.synced);
+    } catch {
+      return false;
+    }
+  };
 
   const totalRevenue = useMemo(
     () =>
@@ -187,12 +246,17 @@ export function AdminDashboard({
   const handleSeedCatalog = async () => {
     setSyncing(true);
     try {
-      if (isCloudAdmin) {
-        const batch = writeBatch(db);
-        INITIAL_PRODUCTS.forEach((p) => batch.set(doc(db, 'products', p.id), p));
-        INITIAL_COUPONS.forEach((c) => batch.set(doc(db, 'coupons', c.id), c));
-        batch.set(doc(db, 'settings', 'main'), INITIAL_SETTINGS);
-        await batch.commit();
+      let synced = await postAdminSync({
+        action: 'seed',
+        products: INITIAL_PRODUCTS,
+        coupons: INITIAL_COUPONS,
+        settings: INITIAL_SETTINGS,
+      });
+      if (!synced && isCloudAdmin && supabase) {
+        await supabase.from('products').upsert(INITIAL_PRODUCTS.map(productToRow), { onConflict: 'id' });
+        await supabase.from('coupons').upsert(INITIAL_COUPONS.map(couponToRow), { onConflict: 'id' });
+        await supabase.from('settings').upsert(settingsToRow(INITIAL_SETTINGS), { onConflict: 'id' });
+        synced = true;
       }
       setProducts(INITIAL_PRODUCTS);
       setCoupons(INITIAL_COUPONS);
@@ -203,8 +267,8 @@ export function AdminDashboard({
       onPersistLocal('settings', INITIAL_SETTINGS);
       onNotify(
         'success',
-        isCloudAdmin
-          ? 'Default catalog, coupons, and settings synced to cloud.'
+        synced
+          ? 'Default catalog, coupons, and settings synced to Supabase.'
           : 'Default catalog, coupons, and settings restored locally.'
       );
     } catch (error) {
@@ -282,8 +346,12 @@ export function AdminDashboard({
       : [payload, ...products];
 
     try {
-      if (isCloudAdmin) {
-        await setDoc(doc(db, 'products', id), payload);
+      const synced = await postAdminSync({ action: 'upsert_product', product: payload });
+      if (!synced && isCloudAdmin && supabase) {
+        const { error } = await supabase
+          .from('products')
+          .upsert(productToRow(payload), { onConflict: 'id' });
+        if (error) throw new Error(error.message);
       }
       setProducts(nextProducts);
       onPersistLocal('products', nextProducts);
@@ -330,8 +398,12 @@ export function AdminDashboard({
     const updated: Product = { ...product, published: !product.published };
     const nextProducts = products.map((p) => (p.id === product.id ? updated : p));
     try {
-      if (isCloudAdmin) {
-        await setDoc(doc(db, 'products', product.id), updated);
+      const synced = await postAdminSync({ action: 'upsert_product', product: updated });
+      if (!synced && isCloudAdmin && supabase) {
+        const { error } = await supabase
+          .from('products')
+          .upsert(productToRow(updated), { onConflict: 'id' });
+        if (error) throw new Error(error.message);
       }
       setProducts(nextProducts);
       onPersistLocal('products', nextProducts);
@@ -346,8 +418,10 @@ export function AdminDashboard({
   const handleDeleteProduct = async (productId: string) => {
     const nextProducts = products.filter((p) => p.id !== productId);
     try {
-      if (isCloudAdmin) {
-        await deleteDoc(doc(db, 'products', productId));
+      const synced = await postAdminSync({ action: 'delete_product', id: productId });
+      if (!synced && isCloudAdmin && supabase) {
+        const { error } = await supabase.from('products').delete().eq('id', productId);
+        if (error) throw new Error(error.message);
       }
       setProducts(nextProducts);
       onPersistLocal('products', nextProducts);
@@ -413,11 +487,24 @@ export function AdminDashboard({
     };
 
     try {
-      if (isCloudAdmin) {
-        const batch = writeBatch(db);
-        batch.set(doc(db, 'orders', order.id), updatedOrder);
-        batch.set(doc(db, 'orderTracking', order.id), updatedTracking);
-        await batch.commit();
+      const synced = await postAdminSync({
+        action: 'update_order',
+        order: updatedOrder,
+        tracking: updatedTracking,
+      });
+      if (!synced && isCloudAdmin && supabase) {
+        const { error: ordErr } = await supabase
+          .from('orders')
+          .update({
+            order_status: nextOrderStatus,
+            payment_status: nextPaymentStatus,
+            courier: nextCourier || null,
+            tracking_number: nextTracking || null,
+            status_history: history,
+          })
+          .eq('id', order.id);
+        if (ordErr) throw new Error(ordErr.message);
+        await supabase.from('order_tracking').upsert(trackingToRow(updatedTracking), { onConflict: 'id' });
       }
       setOrders((prev) => prev.map((o) => (o.id === order.id ? updatedOrder : o)));
       onNotify('success', `Order ${order.id} updated.`);
@@ -451,8 +538,12 @@ export function AdminDashboard({
 
     const nextCoupons = [newCoupon, ...coupons.filter((c) => c.id !== id)];
     try {
-      if (isCloudAdmin) {
-        await setDoc(doc(db, 'coupons', id), newCoupon);
+      const synced = await postAdminSync({ action: 'upsert_coupon', coupon: newCoupon });
+      if (!synced && isCloudAdmin && supabase) {
+        const { error } = await supabase
+          .from('coupons')
+          .upsert(couponToRow(newCoupon), { onConflict: 'id' });
+        if (error) throw new Error(error.message);
       }
       setCoupons(nextCoupons);
       onPersistLocal('coupons', nextCoupons);
@@ -484,8 +575,12 @@ export function AdminDashboard({
     const updated: Coupon = { ...coupon, active: !coupon.active };
     const nextCoupons = coupons.map((c) => (c.id === coupon.id ? updated : c));
     try {
-      if (isCloudAdmin) {
-        await setDoc(doc(db, 'coupons', coupon.id), updated);
+      const synced = await postAdminSync({ action: 'upsert_coupon', coupon: updated });
+      if (!synced && isCloudAdmin && supabase) {
+        const { error } = await supabase
+          .from('coupons')
+          .upsert(couponToRow(updated), { onConflict: 'id' });
+        if (error) throw new Error(error.message);
       }
       setCoupons(nextCoupons);
       onPersistLocal('coupons', nextCoupons);
@@ -500,8 +595,10 @@ export function AdminDashboard({
   const handleDeleteCoupon = async (couponId: string) => {
     const nextCoupons = coupons.filter((c) => c.id !== couponId);
     try {
-      if (isCloudAdmin) {
-        await deleteDoc(doc(db, 'coupons', couponId));
+      const synced = await postAdminSync({ action: 'delete_coupon', id: couponId });
+      if (!synced && isCloudAdmin && supabase) {
+        const { error } = await supabase.from('coupons').delete().eq('id', couponId);
+        if (error) throw new Error(error.message);
       }
       setCoupons(nextCoupons);
       onPersistLocal('coupons', nextCoupons);
@@ -516,15 +613,20 @@ export function AdminDashboard({
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      if (isCloudAdmin) {
-        await setDoc(doc(db, 'settings', 'main'), settingsDraft);
+      let synced = await postAdminSync({ action: 'save_settings', settings: settingsDraft });
+      if (!synced && isCloudAdmin && supabase) {
+        const { error } = await supabase
+          .from('settings')
+          .upsert(settingsToRow(settingsDraft), { onConflict: 'id' });
+        if (error) throw new Error(error.message);
+        synced = true;
       }
       setSettings(settingsDraft);
       onPersistLocal('settings', settingsDraft);
       onNotify(
         'success',
-        isCloudAdmin
-          ? 'Storefront settings saved to cloud.'
+        synced
+          ? 'Storefront settings saved to Supabase.'
           : 'Storefront settings saved locally.'
       );
     } catch {
@@ -557,7 +659,7 @@ export function AdminDashboard({
             {t.adminSignedInAs}{' '}
             <span className="font-mono font-medium text-[#141413]">{adminSession.username}</span>
             {' · '}
-            {isCloudAdmin ? t.adminCloudModeNote : t.adminLocalModeNote}
+            {cloudSyncReady ? t.adminCloudModeNote : t.adminLocalModeNote}
           </p>
         </div>
 
