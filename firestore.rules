@@ -1,0 +1,244 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email == 'rajuan.r34.gameing@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['id', 'name', 'description', 'category', 'subcategory', 'regularPrice', 'sku', 'colors', 'sizes', 'variantStock', 'images', 'published', 'createdAt'])
+        && data.keys().hasOnly(['id', 'name', 'nameBn', 'description', 'descriptionBn', 'category', 'subcategory', 'regularPrice', 'discountPrice', 'sku', 'colors', 'sizes', 'variantStock', 'fabric', 'material', 'careInstructions', 'images', 'isFeatured', 'isNewArrival', 'isBestSeller', 'published', 'createdAt'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && isValidOptionalString(data, 'nameBn', 200)
+        && data.description is string && data.description.size() <= 3000
+        && isValidOptionalString(data, 'descriptionBn', 3000)
+        && data.category in ['women', 'baby']
+        && data.subcategory is string && data.subcategory.size() >= 1 && data.subcategory.size() <= 80
+        && data.regularPrice is number && data.regularPrice >= 0 && data.regularPrice <= 1000000
+        && (!('discountPrice' in data) || (data.discountPrice is number && data.discountPrice >= 0 && data.discountPrice <= 1000000))
+        && data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 50
+        && data.colors is list && data.colors.size() <= 20
+        && data.sizes is list && data.sizes.size() <= 20
+        && data.variantStock is map
+        && data.images is list && data.images.size() <= 10
+        && isValidOptionalString(data, 'fabric', 150)
+        && isValidOptionalString(data, 'material', 150)
+        && isValidOptionalString(data, 'careInstructions', 500)
+        && (!('isFeatured' in data) || data.isFeatured is bool)
+        && (!('isNewArrival' in data) || data.isNewArrival is bool)
+        && (!('isBestSeller' in data) || data.isBestSeller is bool)
+        && data.published is bool
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll(['id', 'customerName', 'phone', 'district', 'address', 'items', 'subtotal', 'deliveryFee', 'discount', 'total', 'paymentMethod', 'paymentStatus', 'orderStatus', 'createdAt', 'statusHistory'])
+        && data.keys().hasOnly(['id', 'userId', 'customerName', 'phone', 'altPhone', 'district', 'upazila', 'address', 'orderNotes', 'items', 'subtotal', 'deliveryFee', 'discount', 'couponCode', 'total', 'paymentMethod', 'advanceMethod', 'advancePaid', 'dueOnDelivery', 'nonRefundableAdvanceAccepted', 'paymentTrxId', 'paymentStatus', 'orderStatus', 'courier', 'trackingNumber', 'createdAt', 'statusHistory'])
+        && isValidId(data.id)
+        && (!('userId' in data) || (data.userId is string && data.userId.size() <= 128))
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 20
+        && isValidOptionalString(data, 'altPhone', 20)
+        && data.district is string && data.district.size() >= 1 && data.district.size() <= 60
+        && isValidOptionalString(data, 'upazila', 80)
+        && data.address is string && data.address.size() >= 3 && data.address.size() <= 500
+        && isValidOptionalString(data, 'orderNotes', 500)
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 50
+        && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 5000000
+        && data.deliveryFee is number && data.deliveryFee >= 0 && data.deliveryFee <= 5000
+        && data.discount is number && data.discount >= 0 && data.discount <= 5000000
+        && isValidOptionalString(data, 'couponCode', 40)
+        && data.total is number && data.total >= 0 && data.total <= 5000000
+        && data.paymentMethod in ['COD', 'bKash', 'Nagad', 'BanglaQR']
+        && (!('advanceMethod' in data) || data.advanceMethod in ['bKash', 'Nagad', 'BanglaQR'])
+        && (!('advancePaid' in data) || (data.advancePaid is number && data.advancePaid >= 0 && data.advancePaid <= 5000000))
+        && (!('dueOnDelivery' in data) || (data.dueOnDelivery is number && data.dueOnDelivery >= 0 && data.dueOnDelivery <= 5000000))
+        && (!('nonRefundableAdvanceAccepted' in data) || data.nonRefundableAdvanceAccepted is bool)
+        && isValidOptionalString(data, 'paymentTrxId', 80)
+        && data.paymentStatus in ['Pending', 'Verified', 'Failed']
+        && data.orderStatus in ['Order Placed', 'Order Confirmed', 'Processing', 'Packed', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled', 'Returned']
+        && isValidOptionalString(data, 'courier', 80)
+        && isValidOptionalString(data, 'trackingNumber', 80)
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.statusHistory is list && data.statusHistory.size() >= 1 && data.statusHistory.size() <= 30;
+    }
+
+    function isValidTracking(data) {
+      return data.keys().hasAll(['id', 'orderStatus', 'paymentStatus', 'itemCount', 'total', 'updatedAt', 'statusHistory'])
+        && data.keys().hasOnly(['id', 'orderStatus', 'paymentStatus', 'courier', 'trackingNumber', 'itemCount', 'total', 'updatedAt', 'statusHistory'])
+        && isValidId(data.id)
+        && data.orderStatus in ['Order Placed', 'Order Confirmed', 'Processing', 'Packed', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled', 'Returned']
+        && data.paymentStatus in ['Pending', 'Verified', 'Failed']
+        && isValidOptionalString(data, 'courier', 80)
+        && isValidOptionalString(data, 'trackingNumber', 80)
+        && data.itemCount is number && data.itemCount >= 1 && data.itemCount <= 500
+        && data.total is number && data.total >= 0 && data.total <= 5000000
+        && data.updatedAt is string && data.updatedAt.size() <= 64
+        && data.statusHistory is list && data.statusHistory.size() >= 1 && data.statusHistory.size() <= 30;
+    }
+
+    function isValidCoupon(data) {
+      return data.keys().hasAll(['id', 'code', 'discountType', 'discountValue', 'minOrderValue', 'expiryDate', 'usageLimit', 'usedCount', 'active'])
+        && data.keys().hasOnly(['id', 'code', 'discountType', 'discountValue', 'minOrderValue', 'expiryDate', 'usageLimit', 'usedCount', 'active'])
+        && isValidId(data.id)
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 40
+        && data.discountType in ['percentage', 'fixed']
+        && data.discountValue is number && data.discountValue > 0 && data.discountValue <= 100000
+        && data.minOrderValue is number && data.minOrderValue >= 0 && data.minOrderValue <= 1000000
+        && data.expiryDate is string && data.expiryDate.size() <= 32
+        && data.usageLimit is number && data.usageLimit >= 1 && data.usageLimit <= 1000000
+        && data.usedCount is number && data.usedCount >= 0 && data.usedCount <= 1000000
+        && data.active is bool;
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasOnly(['heroTitle', 'heroTitleBn', 'heroSubtitle', 'heroSubtitleBn', 'heroImage', 'aboutUs', 'aboutUsBn', 'returnPolicy', 'returnPolicyBn', 'deliveryInfo', 'deliveryInfoBn', 'freeDeliveryThreshold', 'dhakaDeliveryFee', 'outsideDhakaDeliveryFee', 'merchantPhone', 'supportEmail'])
+        && isValidOptionalString(data, 'heroTitle', 200)
+        && isValidOptionalString(data, 'heroTitleBn', 200)
+        && isValidOptionalString(data, 'heroSubtitle', 500)
+        && isValidOptionalString(data, 'heroSubtitleBn', 500)
+        && isValidOptionalString(data, 'heroImage', 500)
+        && isValidOptionalString(data, 'aboutUs', 1200)
+        && isValidOptionalString(data, 'aboutUsBn', 1200)
+        && isValidOptionalString(data, 'returnPolicy', 600)
+        && isValidOptionalString(data, 'returnPolicyBn', 600)
+        && isValidOptionalString(data, 'deliveryInfo', 400)
+        && isValidOptionalString(data, 'deliveryInfoBn', 400)
+        && (!('freeDeliveryThreshold' in data) || (data.freeDeliveryThreshold is number && data.freeDeliveryThreshold >= 0))
+        && (!('dhakaDeliveryFee' in data) || (data.dhakaDeliveryFee is number && data.dhakaDeliveryFee >= 0))
+        && (!('outsideDhakaDeliveryFee' in data) || (data.outsideDhakaDeliveryFee is number && data.outsideDhakaDeliveryFee >= 0))
+        && isValidOptionalString(data, 'merchantPhone', 30)
+        && isValidOptionalString(data, 'supportEmail', 120);
+    }
+
+    function isValidUser(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'name'])
+        && data.keys().hasOnly(['uid', 'email', 'name', 'phone', 'addresses', 'wishlist', 'createdAt'])
+        && data.uid == userId
+        && data.email is string && data.email.size() <= 180
+        && data.name is string && data.name.size() <= 120
+        && isValidOptionalString(data, 'phone', 20)
+        && (!('addresses' in data) || (data.addresses is list && data.addresses.size() <= 10))
+        && (!('wishlist' in data) || (data.wishlist is list && data.wishlist.size() <= 100))
+        && isValidOptionalString(data, 'createdAt', 64);
+    }
+
+    // Health check document for startup connectivity check
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // Public catalog read; admin-only writes
+    match /products/{productId} {
+      allow get: if isValidId(productId) && (existing().published == true || isAdmin());
+      allow list: if existing().published == true || isAdmin();
+      allow create: if isAdmin() && isValidId(productId) && isValidProduct(incoming()) && incoming().id == productId;
+      allow update: if isAdmin() && isValidId(productId) && isValidProduct(incoming()) && incoming().id == existing().id;
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    // Protected customer orders containing PII
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().id == orderId
+        && incoming().orderStatus == 'Order Placed'
+        && incoming().paymentStatus == 'Pending'
+        && ('paymentTrxId' in incoming())
+        && incoming().paymentTrxId is string
+        && incoming().paymentTrxId.size() >= 4
+        && (
+          incoming().paymentMethod != 'COD'
+          || (
+            ('advanceMethod' in incoming())
+            && incoming().advancePaid == 160
+            && incoming().nonRefundableAdvanceAccepted == true
+          )
+        )
+        && (!('userId' in incoming()) || (isSignedIn() && incoming().userId == request.auth.uid));
+      allow update: if isAdmin()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(orderId);
+    }
+
+    // Public non-PII tracking snapshots (single-doc get only; no list scraping)
+    match /orderTracking/{orderId} {
+      allow get: if isValidId(orderId);
+      allow list: if false;
+      allow create: if isValidId(orderId)
+        && isValidTracking(incoming())
+        && incoming().id == orderId
+        && incoming().orderStatus == 'Order Placed'
+        && incoming().paymentStatus == 'Pending';
+      allow update: if isAdmin()
+        && isValidId(orderId)
+        && isValidTracking(incoming())
+        && incoming().id == existing().id;
+      allow delete: if isAdmin() && isValidId(orderId);
+    }
+
+    // Authenticated customer profiles (strictly owner or admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isOwner(userId) && isValidId(userId) && isValidUser(incoming(), userId);
+      allow update: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidUser(incoming(), userId);
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // Active coupons readable by storefront; managed strictly by admin
+    match /coupons/{couponId} {
+      allow get: if isValidId(couponId) && (existing().active == true || isAdmin());
+      allow list: if existing().active == true || isAdmin();
+      allow create: if isAdmin() && isValidId(couponId) && isValidCoupon(incoming()) && incoming().id == couponId;
+      allow update: if isAdmin() && isValidId(couponId) && isValidCoupon(incoming()) && incoming().id == existing().id;
+      allow delete: if isAdmin() && isValidId(couponId);
+    }
+
+    // Storefront settings readable publicly; editable strictly by admin
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if false;
+      allow create, update: if isAdmin() && isValidId(settingId) && isValidSettings(incoming());
+      allow delete: if false;
+    }
+  }
+}

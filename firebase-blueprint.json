@@ -1,0 +1,167 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "Clothing product for women or babies with variant inventory by size and color",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "nameBn": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 3000 },
+        "descriptionBn": { "type": "string", "maxLength": 3000 },
+        "category": { "type": "string", "enum": ["women", "baby"] },
+        "subcategory": { "type": "string", "maxLength": 80 },
+        "regularPrice": { "type": "number" },
+        "discountPrice": { "type": "number" },
+        "sku": { "type": "string", "maxLength": 50 },
+        "colors": { "type": "array" },
+        "sizes": { "type": "array" },
+        "variantStock": { "type": "object" },
+        "fabric": { "type": "string", "maxLength": 150 },
+        "material": { "type": "string", "maxLength": 150 },
+        "careInstructions": { "type": "string", "maxLength": 500 },
+        "images": { "type": "array" },
+        "isFeatured": { "type": "boolean" },
+        "isNewArrival": { "type": "boolean" },
+        "isBestSeller": { "type": "boolean" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name", "description", "category", "subcategory", "regularPrice", "sku", "published", "createdAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer order containing protected delivery PII and line items",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "altPhone": { "type": "string", "maxLength": 20 },
+        "district": { "type": "string", "maxLength": 60 },
+        "upazila": { "type": "string", "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 500 },
+        "orderNotes": { "type": "string", "maxLength": 500 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "deliveryFee": { "type": "number" },
+        "discount": { "type": "number" },
+        "couponCode": { "type": "string", "maxLength": 40 },
+        "total": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["COD", "bKash", "Nagad", "BanglaQR"] },
+        "advanceMethod": { "type": "string", "enum": ["bKash", "Nagad", "BanglaQR"] },
+        "advancePaid": { "type": "number" },
+        "dueOnDelivery": { "type": "number" },
+        "nonRefundableAdvanceAccepted": { "type": "boolean" },
+        "paymentTrxId": { "type": "string", "maxLength": 80 },
+        "paymentStatus": { "type": "string", "enum": ["Pending", "Verified", "Failed"] },
+        "orderStatus": { "type": "string", "enum": ["Order Placed", "Order Confirmed", "Processing", "Packed", "Shipped", "Out for Delivery", "Delivered", "Cancelled", "Returned"] },
+        "courier": { "type": "string", "maxLength": 80 },
+        "trackingNumber": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "statusHistory": { "type": "array" }
+      },
+      "required": ["id", "customerName", "phone", "district", "address", "items", "subtotal", "deliveryFee", "discount", "total", "paymentMethod", "paymentStatus", "orderStatus", "createdAt", "statusHistory"]
+    },
+    "OrderTracking": {
+      "title": "OrderTracking",
+      "description": "Public non-PII tracking snapshot for order status lookups",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderStatus": { "type": "string", "maxLength": 40 },
+        "paymentStatus": { "type": "string", "maxLength": 20 },
+        "courier": { "type": "string", "maxLength": 80 },
+        "trackingNumber": { "type": "string", "maxLength": 80 },
+        "itemCount": { "type": "number" },
+        "total": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "statusHistory": { "type": "array" }
+      },
+      "required": ["id", "orderStatus", "paymentStatus", "itemCount", "total", "updatedAt", "statusHistory"]
+    },
+    "User": {
+      "title": "User",
+      "description": "Customer profile",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "name": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "addresses": { "type": "array" },
+        "wishlist": { "type": "array" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["uid", "email", "name"]
+    },
+    "Coupon": {
+      "title": "Coupon",
+      "description": "Discount coupon code",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 40 },
+        "discountType": { "type": "string", "enum": ["percentage", "fixed"] },
+        "discountValue": { "type": "number" },
+        "minOrderValue": { "type": "number" },
+        "expiryDate": { "type": "string", "maxLength": 32 },
+        "usageLimit": { "type": "number" },
+        "usedCount": { "type": "number" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["id", "code", "discountType", "discountValue", "minOrderValue", "expiryDate", "usageLimit", "usedCount", "active"]
+    },
+    "Content": {
+      "title": "Content",
+      "description": "Website customizable content and settings",
+      "type": "object",
+      "properties": {
+        "heroTitle": { "type": "string", "maxLength": 200 },
+        "heroTitleBn": { "type": "string", "maxLength": 200 },
+        "heroSubtitle": { "type": "string", "maxLength": 500 },
+        "heroSubtitleBn": { "type": "string", "maxLength": 500 },
+        "heroImage": { "type": "string", "maxLength": 500 },
+        "aboutUs": { "type": "string", "maxLength": 1200 },
+        "aboutUsBn": { "type": "string", "maxLength": 1200 },
+        "returnPolicy": { "type": "string", "maxLength": 600 },
+        "returnPolicyBn": { "type": "string", "maxLength": 600 },
+        "deliveryInfo": { "type": "string", "maxLength": 400 },
+        "deliveryInfoBn": { "type": "string", "maxLength": 400 },
+        "freeDeliveryThreshold": { "type": "number" },
+        "dhakaDeliveryFee": { "type": "number" },
+        "outsideDhakaDeliveryFee": { "type": "number" },
+        "merchantPhone": { "type": "string", "maxLength": 30 },
+        "supportEmail": { "type": "string", "maxLength": 120 }
+      }
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": "Product",
+      "description": "Catalog of women's and baby fashion pieces"
+    },
+    "/orders/{orderId}": {
+      "schema": "Order",
+      "description": "Protected customer orders with delivery PII"
+    },
+    "/orderTracking/{orderId}": {
+      "schema": "OrderTracking",
+      "description": "Public non-PII status tracking document per order"
+    },
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "Authenticated customer profiles"
+    },
+    "/coupons/{couponId}": {
+      "schema": "Coupon",
+      "description": "Discount coupon codes"
+    },
+    "/settings/{settingId}": {
+      "schema": "Content",
+      "description": "Storefront editorial content and delivery settings"
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Rupkotha Fashion House",
+  "description": "Premium Bangladeshi Women's and Baby Fashion E-Commerce Platform",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
