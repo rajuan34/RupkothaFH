@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { sanitizeUrl } from '../utils/validation';
 
 interface SafeImageProps {
@@ -18,6 +18,10 @@ export function SafeImage({
 }: SafeImageProps) {
   const [failed, setFailed] = useState(false);
   const safeSrc = sanitizeUrl(src);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [safeSrc]);
 
   if (!safeSrc || failed) {
     return (

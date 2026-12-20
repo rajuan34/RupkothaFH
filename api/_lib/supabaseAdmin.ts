@@ -29,6 +29,18 @@ export function isSupabaseAdminConfigured(): boolean {
 }
 
 const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+const ALLOWED_ORDER_STATUSES = new Set([
+  'Order Placed',
+  'Order Confirmed',
+  'Processing',
+  'Packed',
+  'Shipped',
+  'Out for Delivery',
+  'Delivered',
+  'Cancelled',
+  'Returned',
+]);
+const ALLOWED_PAYMENT_STATUSES = new Set(['Pending', 'Verified', 'Failed']);
 
 function toProductRow(p: Record<string, unknown>): Record<string, unknown> {
   return {
@@ -136,6 +148,33 @@ function toSettingsRow(s: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
+function fromSettingsRow(row: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (typeof row.hero_title === 'string') out.heroTitle = row.hero_title;
+  if (typeof row.hero_title_bn === 'string') out.heroTitleBn = row.hero_title_bn;
+  if (typeof row.hero_subtitle === 'string') out.heroSubtitle = row.hero_subtitle;
+  if (typeof row.hero_subtitle_bn === 'string') out.heroSubtitleBn = row.hero_subtitle_bn;
+  if (typeof row.hero_image === 'string') out.heroImage = row.hero_image;
+  if (typeof row.about_us === 'string') out.aboutUs = row.about_us;
+  if (typeof row.about_us_bn === 'string') out.aboutUsBn = row.about_us_bn;
+  if (typeof row.return_policy === 'string') out.returnPolicy = row.return_policy;
+  if (typeof row.return_policy_bn === 'string') out.returnPolicyBn = row.return_policy_bn;
+  if (typeof row.delivery_info === 'string') out.deliveryInfo = row.delivery_info;
+  if (typeof row.delivery_info_bn === 'string') out.deliveryInfoBn = row.delivery_info_bn;
+  if (row.free_delivery_threshold !== null && row.free_delivery_threshold !== undefined) {
+    out.freeDeliveryThreshold = Number(row.free_delivery_threshold);
+  }
+  if (row.dhaka_delivery_fee !== null && row.dhaka_delivery_fee !== undefined) {
+    out.dhakaDeliveryFee = Number(row.dhaka_delivery_fee);
+  }
+  if (row.outside_dhaka_delivery_fee !== null && row.outside_dhaka_delivery_fee !== undefined) {
+    out.outsideDhakaDeliveryFee = Number(row.outside_dhaka_delivery_fee);
+  }
+  if (typeof row.merchant_phone === 'string') out.merchantPhone = row.merchant_phone;
+  if (typeof row.support_email === 'string') out.supportEmail = row.support_email;
+  return out;
+}
+
 function fromOrderRow(r: Record<string, unknown>): Record<string, unknown> {
   return {
     id: String(r.id),
@@ -183,10 +222,11 @@ export async function fetchAdminSnapshot(): Promise<{
     return { status: 200, payload: { configured: false } };
   }
 
-  const [prodRes, coupRes, ordRes] = await Promise.all([
+  const [prodRes, coupRes, ordRes, setRes] = await Promise.all([
     client.from('products').select('*').order('created_at', { ascending: false }).limit(200),
     client.from('coupons').select('*').limit(100),
     client.from('orders').select('*').order('created_at', { ascending: false }).limit(200),
+    client.from('settings').select('*').eq('id', 'main').maybeSingle(),
   ]);
 
   return {
@@ -196,6 +236,7 @@ export async function fetchAdminSnapshot(): Promise<{
       products: !prodRes.error && prodRes.data ? prodRes.data.map((r) => fromProductRow(r as Record<string, unknown>)) : null,
       coupons: !coupRes.error && coupRes.data ? coupRes.data.map((r) => fromCouponRow(r as Record<string, unknown>)) : null,
       orders: !ordRes.error && ordRes.data ? ordRes.data.map((r) => fromOrderRow(r as Record<string, unknown>)) : null,
+      settings: !setRes.error && setRes.data ? fromSettingsRow(setRes.data as Record<string, unknown>) : null,
     },
   };
 }
@@ -263,13 +304,18 @@ export async function handleAdminStoreMutation(body: Record<string, unknown>): P
         if (!order || typeof order.id !== 'string' || !VALID_ID_RE.test(order.id)) {
           return { status: 400, payload: { error: 'Invalid order payload.' } };
         }
+        const orderStatus = typeof order.orderStatus === 'string' ? order.orderStatus : '';
+        const paymentStatus = typeof order.paymentStatus === 'string' ? order.paymentStatus : '';
+        if (!ALLOWED_ORDER_STATUSES.has(orderStatus) || !ALLOWED_PAYMENT_STATUSES.has(paymentStatus)) {
+          return { status: 400, payload: { error: 'Invalid order or payment status.' } };
+        }
         const { error: ordErr } = await client
           .from('orders')
           .update({
-            order_status: order.orderStatus,
-            payment_status: order.paymentStatus,
-            courier: typeof order.courier === 'string' ? order.courier : null,
-            tracking_number: typeof order.trackingNumber === 'string' ? order.trackingNumber : null,
+            order_status: orderStatus,
+            payment_status: paymentStatus,
+            courier: typeof order.courier === 'string' ? order.courier.slice(0, 80) : null,
+            tracking_number: typeof order.trackingNumber === 'string' ? order.trackingNumber.slice(0, 80) : null,
             status_history: Array.isArray(order.statusHistory) ? order.statusHistory : [],
           })
           .eq('id', order.id);
@@ -281,10 +327,10 @@ export async function handleAdminStoreMutation(body: Record<string, unknown>): P
             .upsert(
               {
                 id: order.id,
-                order_status: tracking.orderStatus,
-                payment_status: tracking.paymentStatus,
-                courier: typeof tracking.courier === 'string' ? tracking.courier : null,
-                tracking_number: typeof tracking.trackingNumber === 'string' ? tracking.trackingNumber : null,
+                order_status: orderStatus,
+                payment_status: paymentStatus,
+                courier: typeof tracking.courier === 'string' ? tracking.courier.slice(0, 80) : null,
+                tracking_number: typeof tracking.trackingNumber === 'string' ? tracking.trackingNumber.slice(0, 80) : null,
                 item_count: Number(tracking.itemCount ?? 1),
                 total: Number(tracking.total ?? 0),
                 updated_at: typeof tracking.updatedAt === 'string' ? tracking.updatedAt : new Date().toISOString(),

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AppView,
   AuthUser,
@@ -14,6 +14,12 @@ import {
 import { INITIAL_COUPONS, INITIAL_PRODUCTS, INITIAL_SETTINGS } from './data/catalog';
 import { translations } from './utils/translations';
 import { calculateDiscount, formatBDT } from './utils/validation';
+import {
+  findProductByToken,
+  getDocumentTitle,
+  getViewPath,
+  parseLocation,
+} from './utils/routing';
 import {
   fetchOrdersFromSupabase,
   fetchStorefrontFromSupabase,
@@ -55,15 +61,6 @@ function StorefrontApp() {
   });
   const t = translations[lang];
 
-  const [currentView, setCurrentView] = useState<AppView>(() => {
-    const path = window.location.pathname.toLowerCase().replace(/\/+$/, '');
-    return path === '/admin' || path === '/wp-admin' ? 'admin' : 'home';
-  });
-  const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>('all');
-  const [selectedSubcategory, setSelectedSubcategory] = useState<string>('all');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
-
   const [products, setProducts] = useState<Product[]>(() =>
     readLocalStorage<Product[]>('rupkotha_admin_products', INITIAL_PRODUCTS)
   );
@@ -89,8 +86,23 @@ function StorefrontApp() {
     }
     return merged;
   });
-  const [orders, setOrders] = useState<Order[]>(() => readLocalStorage<Order[]>('rupkotha_orders', []));
 
+  const initialRoute = parseLocation(window.location.pathname, window.location.search);
+  const initialProduct = initialRoute.productToken
+    ? findProductByToken(products, initialRoute.productToken)
+    : null;
+
+  const [currentView, setCurrentView] = useState<AppView>(initialRoute.view);
+  const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>(initialRoute.category);
+  const [selectedSubcategory, setSelectedSubcategory] = useState<string>(initialRoute.subcategory);
+  const [searchQuery, setSearchQuery] = useState<string>(initialRoute.searchQuery);
+  const [selectedProduct, setSelectedProduct] = useState<Product | null>(initialProduct);
+  const [pendingProductToken, setPendingProductToken] = useState<string | null>(
+    initialRoute.view === 'product' && !initialProduct ? initialRoute.productToken : null
+  );
+  const [storefrontLoaded, setStorefrontLoaded] = useState(false);
+
+  const [orders, setOrders] = useState<Order[]>(() => readLocalStorage<Order[]>('rupkotha_orders', []));
   const [cart, setCart] = useState<CartItem[]>(() => readLocalStorage<CartItem[]>('rupkotha_cart', []));
   const [wishlist, setWishlist] = useState<string[]>(() =>
     readLocalStorage<string[]>('rupkotha_wishlist', [])
@@ -99,8 +111,9 @@ function StorefrontApp() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
 
-  // WordPress-style admin session stored strictly in React memory (never localStorage/sessionStorage)
+  // Admin session persisted safely via HttpOnly server cookie (restored automatically on refresh)
   const [adminSession, setAdminSession] = useState<AdminSession | null>(null);
+  const [adminAuthChecking, setAdminAuthChecking] = useState(true);
 
   const [deliveryLocation, setDeliveryLocation] = useState<'dhaka' | 'outside'>('dhaka');
   const [appliedCoupon, setAppliedCoupon] = useState<Coupon | null>(null);
@@ -111,6 +124,11 @@ function StorefrontApp() {
   const [invoiceOrder, setInvoiceOrder] = useState<Order | null>(null);
   const [isSupportOpen, setIsSupportOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const productsRef = useRef<Product[]>(products);
+  productsRef.current = products;
+
+  const prevUserUidRef = useRef<string | null>(null);
 
   const isCloudAdmin = isAdminUser(user);
   const isAdmin = Boolean(adminSession) || isCloudAdmin;
@@ -123,10 +141,30 @@ function StorefrontApp() {
     }, 4000);
   }, []);
 
+  const pushRouteUrl = useCallback(
+    (path: string, replace = false) => {
+      const current = `${window.location.pathname}${window.location.search}`;
+      if (current === path) return;
+      if (replace) {
+        window.history.replaceState({}, '', path);
+      } else {
+        window.history.pushState({}, '', path);
+      }
+    },
+    []
+  );
+
   useEffect(() => {
     localStorage.setItem('rupkotha_lang', JSON.stringify(lang));
     document.documentElement.lang = lang;
   }, [lang]);
+
+  useEffect(() => {
+    document.title = getDocumentTitle(currentView, lang, {
+      category: selectedCategory,
+      product: selectedProduct,
+    });
+  }, [currentView, lang, selectedCategory, selectedProduct]);
 
   useEffect(() => {
     localStorage.setItem('rupkotha_cart', JSON.stringify(cart));
@@ -140,6 +178,38 @@ function StorefrontApp() {
     localStorage.setItem('rupkotha_orders', JSON.stringify(orders.slice(0, 30)));
   }, [orders]);
 
+  // Restore WordPress-style admin cookie session on mount / refresh
+  useEffect(() => {
+    let active = true;
+    fetch('/api/admin/session', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+    })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return (await res.json()) as { valid?: boolean; username?: string; expiresAt?: number };
+      })
+      .then((data) => {
+        if (!active) return;
+        if (data?.valid && data.username) {
+          setAdminSession({ username: data.username, expiresAt: data.expiresAt });
+        }
+      })
+      .catch(() => {
+        // Ignore network errors during silent session check
+      })
+      .finally(() => {
+        if (active) setAdminAuthChecking(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Restore & subscribe to Supabase customer auth session
   useEffect(() => {
     if (!supabase) {
       setAuthReady(true);
@@ -149,14 +219,28 @@ function StorefrontApp() {
     let active = true;
     supabase.auth.getSession().then(({ data }) => {
       if (!active) return;
-      setUser(toAuthUser(data.session?.user ?? null));
+      const nextUser = toAuthUser(data.session?.user ?? null);
+      prevUserUidRef.current = nextUser?.uid ?? null;
+      setUser(nextUser);
       setAuthReady(true);
     });
 
-    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
       if (!active) return;
-      setUser(toAuthUser(session?.user ?? null));
+      const nextUser = toAuthUser(session?.user ?? null);
+      const prevUid = prevUserUidRef.current;
+      prevUserUidRef.current = nextUser?.uid ?? null;
+      setUser(nextUser);
       setAuthReady(true);
+
+      if (event === 'SIGNED_OUT' && prevUid) {
+        setOrders([]);
+        try {
+          localStorage.removeItem('rupkotha_orders');
+        } catch {
+          // Ignore
+        }
+      }
     });
 
     return () => {
@@ -190,14 +274,33 @@ function StorefrontApp() {
     [notify, t.adminSignedInAs]
   );
 
-  const handleAdminLogout = useCallback(() => {
+  const handleAdminLogout = useCallback(async () => {
+    try {
+      await fetch('/api/admin/logout', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          Accept: 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+      });
+    } catch {
+      // Ignore network errors while logging out locally
+    }
     setAdminSession(null);
     setCurrentView('home');
-    const path = window.location.pathname.toLowerCase().replace(/\/+$/, '');
-    if (path === '/admin' || path === '/wp-admin') {
-      window.history.replaceState({}, '', '/');
-    }
+    pushRouteUrl('/', true);
     notify('info', lang === 'bn' ? 'অ্যাডমিন প্যানেল থেকে লগ আউট হয়েছে।' : 'Signed out of admin.');
+  }, [lang, notify, pushRouteUrl]);
+
+  const handleAdminSessionExpired = useCallback(() => {
+    setAdminSession(null);
+    notify(
+      'error',
+      lang === 'bn'
+        ? 'অ্যাডমিন সেশনের মেয়াদ শেষ হয়েছে। অনুগ্রহ করে আবার সাইন ইন করুন।'
+        : 'Admin session expired. Please sign in again.'
+    );
   }, [lang, notify]);
 
   // Load public catalog, coupons, and settings cleanly from Supabase
@@ -206,35 +309,39 @@ function StorefrontApp() {
     let active = true;
 
     async function loadStorefront() {
-      const remote = await fetchStorefrontFromSupabase(isCloudAdmin);
-      if (!active) return;
+      try {
+        const remote = await fetchStorefrontFromSupabase(isCloudAdmin);
+        if (!active) return;
 
-      if (remote.products) {
-        setProducts(remote.products);
-      }
-      if (remote.coupons) {
-        setCoupons(remote.coupons);
-      }
-      if (remote.settings) {
-        const remoteSettings = remote.settings;
-        setSettings((prev) => {
-          const merged = { ...prev, ...remoteSettings };
-          if (!merged.merchantPhone || merged.merchantPhone === '01700-000000') {
-            merged.merchantPhone = INITIAL_SETTINGS.merchantPhone;
-          }
-          if (merged.dhakaDeliveryFee === 80 && merged.outsideDhakaDeliveryFee === 150) {
-            merged.dhakaDeliveryFee = 160;
-            merged.outsideDhakaDeliveryFee = 160;
-            merged.freeDeliveryThreshold = 0;
-            merged.deliveryInfo = INITIAL_SETTINGS.deliveryInfo;
-            merged.deliveryInfoBn = INITIAL_SETTINGS.deliveryInfoBn;
-          }
-          if (merged.aboutUs?.includes('Dhanmondi') || merged.aboutUsBn?.includes('ধানমন্ডি')) {
-            merged.aboutUs = INITIAL_SETTINGS.aboutUs;
-            merged.aboutUsBn = INITIAL_SETTINGS.aboutUsBn;
-          }
-          return merged;
-        });
+        if (remote.products) {
+          setProducts(remote.products);
+        }
+        if (remote.coupons) {
+          setCoupons(remote.coupons);
+        }
+        if (remote.settings) {
+          const remoteSettings = remote.settings;
+          setSettings((prev) => {
+            const merged = { ...prev, ...remoteSettings };
+            if (!merged.merchantPhone || merged.merchantPhone === '01700-000000') {
+              merged.merchantPhone = INITIAL_SETTINGS.merchantPhone;
+            }
+            if (merged.dhakaDeliveryFee === 80 && merged.outsideDhakaDeliveryFee === 150) {
+              merged.dhakaDeliveryFee = 160;
+              merged.outsideDhakaDeliveryFee = 160;
+              merged.freeDeliveryThreshold = 0;
+              merged.deliveryInfo = INITIAL_SETTINGS.deliveryInfo;
+              merged.deliveryInfoBn = INITIAL_SETTINGS.deliveryInfoBn;
+            }
+            if (merged.aboutUs?.includes('Dhanmondi') || merged.aboutUsBn?.includes('ধানমন্ডি')) {
+              merged.aboutUs = INITIAL_SETTINGS.aboutUs;
+              merged.aboutUsBn = INITIAL_SETTINGS.aboutUsBn;
+            }
+            return merged;
+          });
+        }
+      } finally {
+        if (active) setStorefrontLoaded(true);
       }
     }
 
@@ -244,6 +351,53 @@ function StorefrontApp() {
     };
   }, [authReady, isCloudAdmin]);
 
+  // Resolve pending /product/:slug--id deep link once catalog finishes loading
+  useEffect(() => {
+    if (!pendingProductToken) return;
+    const match = findProductByToken(products, pendingProductToken);
+    if (match) {
+      setSelectedProduct(match);
+      setPendingProductToken(null);
+      return;
+    }
+    if (storefrontLoaded) {
+      setPendingProductToken(null);
+      setSelectedProduct(null);
+      setCurrentView('catalog');
+      setSelectedCategory('all');
+      pushRouteUrl('/shop', true);
+      notify(
+        'info',
+        lang === 'bn'
+          ? 'পণ্যটি পাওয়া যায়নি; সম্পূর্ণ কালেকশন দেখানো হচ্ছে।'
+          : 'Product not found — showing all collections.'
+      );
+    }
+  }, [pendingProductToken, products, storefrontLoaded, pushRouteUrl, notify, lang]);
+
+  // Browser Back / Forward navigation handler
+  useEffect(() => {
+    const handlePopState = () => {
+      const parsed = parseLocation(window.location.pathname, window.location.search);
+      setSelectedCategory(parsed.category);
+      setSelectedSubcategory(parsed.subcategory);
+      setSearchQuery(parsed.searchQuery);
+      setCurrentView(parsed.view);
+      if (parsed.view === 'product' && parsed.productToken) {
+        const found = findProductByToken(productsRef.current, parsed.productToken);
+        setSelectedProduct(found);
+        setPendingProductToken(found ? null : parsed.productToken);
+      } else {
+        setSelectedProduct(null);
+        setPendingProductToken(null);
+      }
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
   // Load orders scoped securely to owner or cloud admin
   useEffect(() => {
     if (!authReady || !user) return;
@@ -252,8 +406,20 @@ function StorefrontApp() {
     async function loadOrders() {
       try {
         const loaded = await fetchOrdersFromSupabase(user!, isCloudAdmin);
-        if (active && loaded && loaded.length > 0) {
-          setOrders(loaded);
+        if (active && loaded) {
+          setOrders((prev) => {
+            const byId = new Map<string, Order>();
+            loaded.forEach((o) => byId.set(o.id, o));
+            // Preserve guest orders created in this browser session owned by user or unlinked
+            prev.forEach((o) => {
+              if (!byId.has(o.id) && (!o.userId || o.userId === user!.uid)) {
+                byId.set(o.id, o);
+              }
+            });
+            return Array.from(byId.values()).sort((a, b) =>
+              b.createdAt.localeCompare(a.createdAt)
+            );
+          });
         }
       } catch {
         // Silently preserve local order history if Supabase isn't configured yet
@@ -266,14 +432,80 @@ function StorefrontApp() {
     };
   }, [authReady, user, isCloudAdmin]);
 
-  const navigate = (view: AppView, category?: CategoryFilter) => {
-    if (category) {
-      setSelectedCategory(category);
+  const navigate = useCallback(
+    (view: AppView, category?: CategoryFilter) => {
+      const nextCategory = category ?? (view === 'catalog' ? selectedCategory : 'all');
+      const nextSub = category ? 'all' : selectedSubcategory;
+
+      if (category) {
+        setSelectedCategory(category);
+        setSelectedSubcategory('all');
+      }
+      if (view !== 'product') {
+        setSelectedProduct(null);
+        setPendingProductToken(null);
+      }
+      setCurrentView(view);
+
+      const nextPath = getViewPath(view, {
+        category: nextCategory,
+        subcategory: view === 'catalog' ? nextSub : 'all',
+        searchQuery: view === 'catalog' ? searchQuery : '',
+        product: view === 'product' ? selectedProduct : null,
+      });
+      pushRouteUrl(nextPath, false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [pushRouteUrl, searchQuery, selectedCategory, selectedProduct, selectedSubcategory]
+  );
+
+  const handleCatalogCategoryChange = useCallback(
+    (cat: CategoryFilter) => {
+      setSelectedCategory(cat);
       setSelectedSubcategory('all');
-    }
-    setCurrentView(view);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+      if (currentView === 'catalog') {
+        pushRouteUrl(
+          getViewPath('catalog', { category: cat, subcategory: 'all', searchQuery }),
+          false
+        );
+      }
+    },
+    [currentView, pushRouteUrl, searchQuery]
+  );
+
+  const handleCatalogSubcategoryChange = useCallback(
+    (sub: string) => {
+      setSelectedSubcategory(sub);
+      if (currentView === 'catalog') {
+        pushRouteUrl(
+          getViewPath('catalog', {
+            category: selectedCategory,
+            subcategory: sub,
+            searchQuery,
+          }),
+          false
+        );
+      }
+    },
+    [currentView, pushRouteUrl, searchQuery, selectedCategory]
+  );
+
+  const handleSearchChange = useCallback(
+    (q: string) => {
+      setSearchQuery(q);
+      if (currentView === 'catalog') {
+        pushRouteUrl(
+          getViewPath('catalog', {
+            category: selectedCategory,
+            subcategory: selectedSubcategory,
+            searchQuery: q,
+          }),
+          true
+        );
+      }
+    },
+    [currentView, pushRouteUrl, selectedCategory, selectedSubcategory]
+  );
 
   const toggleWishlist = (productId: string) => {
     setWishlist((prev) => {
@@ -390,11 +622,16 @@ function StorefrontApp() {
     notify('info', t.couponRemoved);
   };
 
-  const handleSelectProduct = (product: Product) => {
-    setSelectedProduct(product);
-    setCurrentView('product');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  const handleSelectProduct = useCallback(
+    (product: Product) => {
+      setSelectedProduct(product);
+      setPendingProductToken(null);
+      setCurrentView('product');
+      pushRouteUrl(getViewPath('product', { product }), false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [pushRouteUrl]
+  );
 
   const handleOrderComplete = (order: Order, syncedToCloud: boolean) => {
     setOrders((prev) => [order, ...prev.filter((o) => o.id !== order.id)]);
@@ -402,12 +639,13 @@ function StorefrontApp() {
     setAppliedCoupon(null);
     setInvoiceOrder(order);
     setCurrentView('account');
+    pushRouteUrl('/account', false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
     notify(
       'success',
       syncedToCloud
         ? `${t.orderConfirmedTitle}: ${order.id}`
-        : `${t.orderConfirmedTitle}: ${order.id}`
+        : `${t.orderConfirmedTitle}: ${order.id} (Saved locally)`
     );
   };
 
@@ -424,10 +662,11 @@ function StorefrontApp() {
         currentView={currentView}
         selectedCategory={selectedCategory}
         searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
+        onSearchChange={handleSearchChange}
         onNavigate={navigate}
         cartCount={cartCount}
         onOpenCart={() => setIsCartOpen(true)}
+        user={user}
         isAdmin={isAdmin}
       />
 
@@ -453,11 +692,11 @@ function StorefrontApp() {
             lang={lang}
             t={t}
             selectedCategory={selectedCategory}
-            setSelectedCategory={setSelectedCategory}
+            setSelectedCategory={handleCatalogCategoryChange}
             selectedSubcategory={selectedSubcategory}
-            setSelectedSubcategory={setSelectedSubcategory}
+            setSelectedSubcategory={handleCatalogSubcategoryChange}
             searchQuery={searchQuery}
-            setSearchQuery={setSearchQuery}
+            setSearchQuery={handleSearchChange}
             wishlist={wishlist}
             onToggleWishlist={toggleWishlist}
             onSelectProduct={handleSelectProduct}
@@ -477,6 +716,12 @@ function StorefrontApp() {
             onOpenSizeGuide={() => setSizeGuideOpen(true)}
             deliveryInfo={deliveryInfo}
           />
+        )}
+
+        {currentView === 'product' && !selectedProduct && (
+          <div className="min-h-[55vh] flex items-center justify-center px-4">
+            <p className="text-sm text-[#66635D]">{t.loading}</p>
+          </div>
         )}
 
         {currentView === 'checkout' && (
@@ -506,6 +751,7 @@ function StorefrontApp() {
         {currentView === 'account' && (
           <CustomerAccountView
             user={user}
+            authReady={authReady}
             orders={orders}
             products={products}
             wishlist={wishlist}
@@ -522,8 +768,10 @@ function StorefrontApp() {
           <AdminDashboard
             user={user}
             adminSession={adminSession}
+            adminAuthChecking={adminAuthChecking}
             onAdminLogin={handleAdminLogin}
             onAdminLogout={handleAdminLogout}
+            onSessionExpired={handleAdminSessionExpired}
             onPersistLocal={persistLocalAdmin}
             lang={lang}
             t={t}

@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { ArrowLeft, Heart, Ruler, ShoppingBag } from 'lucide-react';
+import { ArrowLeft, Check, Heart, Link2, Ruler, ShoppingBag } from 'lucide-react';
 import { Language, Product } from '../types';
 import { getSubcategoryLabel, TranslationSet } from '../utils/translations';
-import { formatBDT } from '../utils/validation';
+import { copyTextToClipboard, formatBDT } from '../utils/validation';
 import { SafeImage } from './SafeImage';
 import { getFirstAvailableVariant } from './ProductCard';
 
@@ -34,6 +34,7 @@ export function ProductDetailView({
   const [selectedColor, setSelectedColor] = useState(initialVariant.color);
   const [selectedSize, setSelectedSize] = useState(initialVariant.size);
   const [quantity, setQuantity] = useState(1);
+  const [linkCopied, setLinkCopied] = useState(false);
 
   useEffect(() => {
     const first = getFirstAvailableVariant(product);
@@ -41,7 +42,29 @@ export function ProductDetailView({
     setSelectedColor(first.color);
     setSelectedSize(first.size);
     setQuantity(1);
+    setLinkCopied(false);
   }, [product]);
+
+  const handleSelectColor = (color: string) => {
+    setSelectedColor(color);
+    const currentComboStock = product.variantStock?.[`${color}-${selectedSize}`] ?? 0;
+    if (currentComboStock <= 0) {
+      const availableSize = product.sizes.find(
+        (s) => (product.variantStock?.[`${color}-${s}`] ?? 0) > 0
+      );
+      if (availableSize) {
+        setSelectedSize(availableSize);
+      }
+    }
+  };
+
+  const handleCopyProductLink = async () => {
+    const ok = await copyTextToClipboard(window.location.href);
+    if (ok) {
+      setLinkCopied(true);
+      window.setTimeout(() => setLinkCopied(false), 2000);
+    }
+  };
 
   const title = lang === 'bn' ? product.nameBn || product.name : product.name;
   const description =
@@ -135,7 +158,7 @@ export function ProductDetailView({
                 <button
                   key={color}
                   type="button"
-                  onClick={() => setSelectedColor(color)}
+                  onClick={() => handleSelectColor(color)}
                   className={`px-4 py-2 text-xs border transition-colors ${
                     selectedColor === color
                       ? 'bg-[#141413] text-white border-[#141413]'
@@ -230,6 +253,20 @@ export function ProductDetailView({
               className="w-12 h-12 border border-[#E6E3DD] bg-white flex items-center justify-center text-[#141413] hover:border-[#141413] transition-colors"
             >
               <Heart className={`w-4 h-4 ${isWishlisted ? 'fill-[#7C1D28] text-[#7C1D28]' : ''}`} />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCopyProductLink}
+              aria-label={lang === 'bn' ? 'লিংক কপি করুন' : 'Copy product link'}
+              title={lang === 'bn' ? 'লিংক কপি করুন' : 'Copy product link'}
+              className="w-12 h-12 border border-[#E6E3DD] bg-white flex items-center justify-center text-[#141413] hover:border-[#141413] transition-colors"
+            >
+              {linkCopied ? (
+                <Check className="w-4 h-4 text-[#2D6247]" />
+              ) : (
+                <Link2 className="w-4 h-4" />
+              )}
             </button>
           </div>
 

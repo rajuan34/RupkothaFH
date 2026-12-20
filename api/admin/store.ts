@@ -1,10 +1,14 @@
-import { verifyAdminToken } from '../_lib/adminAuth.js';
+import {
+  HeaderMap,
+  verifyAdminMutationCsrf,
+  verifyAdminRequest,
+} from '../_lib/adminAuth.js';
 import { fetchAdminSnapshot, handleAdminStoreMutation } from '../_lib/supabaseAdmin.js';
 
 interface VercelRequestLike {
   method?: string;
   body?: unknown;
-  headers: Record<string, string | string[] | undefined>;
+  headers: HeaderMap;
 }
 
 interface VercelResponseLike {
@@ -17,9 +21,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
 
-  const rawAuth = req.headers.authorization;
-  const authHeader = Array.isArray(rawAuth) ? rawAuth[0] : rawAuth;
-  const verified = verifyAdminToken(authHeader);
+  const verified = verifyAdminRequest(req.headers);
   if (!verified.valid) {
     res.status(401).json({ error: 'Unauthorized' });
     return;
@@ -32,6 +34,10 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   }
 
   if (req.method === 'POST') {
+    if (!verifyAdminMutationCsrf(req.headers)) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
     let parsedBody: Record<string, unknown> = {};
     if (typeof req.body === 'string') {
       try {

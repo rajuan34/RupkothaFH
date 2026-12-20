@@ -5,10 +5,13 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { generateSupportReply } from './api/_lib/support.ts';
 import {
+  buildAdminLogoutCookie,
+  buildAdminSessionCookie,
   getAdminAuthStatus,
   handleAdminLogin,
   handleAdminSetup,
-  verifyAdminToken,
+  verifyAdminMutationCsrf,
+  verifyAdminRequest,
 } from './api/_lib/adminAuth.ts';
 import {
   fetchAdminSnapshot,
@@ -35,7 +38,7 @@ async function startServer() {
     res.status(result.status).json(result.payload);
   });
 
-  // WordPress-style Admin authentication routes
+  // WordPress-style Admin authentication routes (with HttpOnly persistent session cookies)
   app.get('/api/admin/status', (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json(getAdminAuthStatus());
@@ -44,6 +47,9 @@ async function startServer() {
   app.post('/api/admin/setup', (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const result = handleAdminSetup(req.body || {});
+    if (result.status >= 200 && result.status < 300 && typeof result.payload.token === 'string') {
+      res.setHeader('Set-Cookie', buildAdminSessionCookie(result.payload.token, req.headers));
+    }
     res.status(result.status).json(result.payload);
   });
 
@@ -51,22 +57,39 @@ async function startServer() {
     res.setHeader('Cache-Control', 'no-store');
     const clientKey = req.ip || 'local';
     const result = handleAdminLogin(req.body || {}, clientKey);
+    if (result.status >= 200 && result.status < 300 && typeof result.payload.token === 'string') {
+      res.setHeader('Set-Cookie', buildAdminSessionCookie(result.payload.token, req.headers));
+    }
     res.status(result.status).json(result.payload);
+  });
+
+  app.post('/api/admin/logout', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!verifyAdminMutationCsrf(req.headers)) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    res.setHeader('Set-Cookie', buildAdminLogoutCookie(req.headers));
+    res.json({ ok: true });
   });
 
   app.get('/api/admin/session', (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    const verified = verifyAdminToken(req.headers.authorization);
+    const verified = verifyAdminRequest(req.headers);
     if (!verified.valid) {
       res.status(401).json({ valid: false });
       return;
     }
-    res.json({ valid: true, username: verified.username });
+    res.json({
+      valid: true,
+      username: verified.username,
+      expiresAt: verified.expiresAt,
+    });
   });
 
   app.get('/api/admin/store', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    const verified = verifyAdminToken(req.headers.authorization);
+    const verified = verifyAdminRequest(req.headers);
     if (!verified.valid) {
       res.status(401).json({ error: 'Unauthorized' });
       return;
@@ -77,9 +100,13 @@ async function startServer() {
 
   app.post('/api/admin/store', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    const verified = verifyAdminToken(req.headers.authorization);
+    const verified = verifyAdminRequest(req.headers);
     if (!verified.valid) {
       res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    if (!verifyAdminMutationCsrf(req.headers)) {
+      res.status(403).json({ error: 'Forbidden' });
       return;
     }
     const result = await handleAdminStoreMutation((req.body || {}) as Record<string, unknown>);

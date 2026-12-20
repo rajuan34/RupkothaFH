@@ -18,12 +18,133 @@ const supabaseAnonKey = (
 
 export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 
+const COOKIE_CHUNK_SIZE = 3200;
+const COOKIE_MAX_CHUNKS = 4;
+const COOKIE_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
+const memoryFallbackStorage = new Map<string, string>();
+
+function getCookieAttrs(maxAgeSeconds: number): string {
+  const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
+  return isHttps
+    ? `Path=/; Max-Age=${maxAgeSeconds}; SameSite=None; Secure; Partitioned`
+    : `Path=/; Max-Age=${maxAgeSeconds}; SameSite=Lax`;
+}
+
+function readCookieMap(): Map<string, string> {
+  const map = new Map<string, string>();
+  if (typeof document === 'undefined' || !document.cookie) return map;
+  for (const part of document.cookie.split(';')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx === -1) continue;
+    const k = part.slice(0, eqIdx).trim();
+    const v = part.slice(eqIdx + 1).trim();
+    try {
+      map.set(k, decodeURIComponent(v));
+    } catch {
+      map.set(k, v);
+    }
+  }
+  return map;
+}
+
+function readCookieChunks(baseKey: string): string | null {
+  try {
+    const cookies = readCookieMap();
+    const countRaw = cookies.get(`${baseKey}__c`);
+    if (countRaw) {
+      const count = Number(countRaw);
+      if (Number.isInteger(count) && count > 0 && count <= COOKIE_MAX_CHUNKS) {
+        let joined = '';
+        for (let i = 0; i < count; i += 1) {
+          const chunk = cookies.get(`${baseKey}__${i}`);
+          if (chunk === undefined) return null;
+          joined += chunk;
+        }
+        return joined;
+      }
+    }
+    return cookies.get(baseKey) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function removeCookieChunks(baseKey: string): void {
+  if (typeof document === 'undefined') return;
+  const expired = getCookieAttrs(0);
+  document.cookie = `${encodeURIComponent(baseKey)}=; ${expired}`;
+  document.cookie = `${encodeURIComponent(`${baseKey}__c`)}=; ${expired}`;
+  for (let i = 0; i < COOKIE_MAX_CHUNKS; i += 1) {
+    document.cookie = `${encodeURIComponent(`${baseKey}__${i}`)}=; ${expired}`;
+  }
+}
+
+function writeCookieChunks(baseKey: string, value: string): void {
+  if (typeof document === 'undefined') return;
+  removeCookieChunks(baseKey);
+  const encoded = encodeURIComponent(value);
+  const attrs = getCookieAttrs(COOKIE_TTL_SECONDS);
+  if (encoded.length <= COOKIE_CHUNK_SIZE) {
+    document.cookie = `${encodeURIComponent(baseKey)}=${encoded}; ${attrs}`;
+    return;
+  }
+  const chunks: string[] = [];
+  for (let i = 0; i < value.length; i += 1800) {
+    chunks.push(value.slice(i, i + 1800));
+  }
+  if (chunks.length > COOKIE_MAX_CHUNKS) return;
+  document.cookie = `${encodeURIComponent(`${baseKey}__c`)}=${chunks.length}; ${attrs}`;
+  chunks.forEach((chunk, idx) => {
+    document.cookie = `${encodeURIComponent(`${baseKey}__${idx}`)}=${encodeURIComponent(chunk)}; ${attrs}`;
+  });
+}
+
+const resilientAuthStorage = {
+  getItem(key: string): string | null {
+    try {
+      const fromLocal = window.localStorage.getItem(key);
+      if (fromLocal !== null) return fromLocal;
+    } catch {
+      // Blocked localStorage in restricted contexts
+    }
+    const fromCookie = readCookieChunks(key);
+    if (fromCookie !== null) {
+      try {
+        window.localStorage.setItem(key, fromCookie);
+      } catch {
+        // Ignore
+      }
+      return fromCookie;
+    }
+    return memoryFallbackStorage.get(key) ?? null;
+  },
+  setItem(key: string, value: string): void {
+    memoryFallbackStorage.set(key, value);
+    try {
+      window.localStorage.setItem(key, value);
+    } catch {
+      // Ignore quota/sandbox errors
+    }
+    writeCookieChunks(key, value);
+  },
+  removeItem(key: string): void {
+    memoryFallbackStorage.delete(key);
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // Ignore
+    }
+    removeCookieChunks(key);
+  },
+};
+
 export const supabase: SupabaseClient | null = isSupabaseConfigured
   ? createClient(supabaseUrl, supabaseAnonKey, {
       auth: {
         persistSession: true,
         autoRefreshToken: true,
         detectSessionInUrl: true,
+        storage: resilientAuthStorage,
       },
     })
   : null;
@@ -79,7 +200,7 @@ export async function signUpWithEmailPassword(
     password,
     options: {
       data: fullName ? { full_name: fullName } : undefined,
-      emailRedirectTo: window.location.origin,
+      emailRedirectTo: `${window.location.origin}/account`,
     },
   });
   if (error) throw new Error(error.message);
@@ -96,7 +217,7 @@ export async function signInWithGoogle(): Promise<void> {
   const { error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
     options: {
-      redirectTo: window.location.origin,
+      redirectTo: `${window.location.origin}/account`,
       queryParams: { prompt: 'select_account' },
     },
   });
@@ -110,7 +231,17 @@ export async function resendVerificationEmail(email: string): Promise<void> {
   const { error } = await supabase.auth.resend({
     type: 'signup',
     email,
-    options: { emailRedirectTo: window.location.origin },
+    options: { emailRedirectTo: `${window.location.origin}/account` },
+  });
+  if (error) throw new Error(error.message);
+}
+
+export async function requestPasswordReset(email: string): Promise<void> {
+  if (!supabase) {
+    throw new Error('Supabase is not configured yet.');
+  }
+  const { error } = await supabase.auth.resetPasswordForEmail(email, {
+    redirectTo: `${window.location.origin}/account`,
   });
   if (error) throw new Error(error.message);
 }

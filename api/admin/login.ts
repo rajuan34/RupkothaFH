@@ -1,9 +1,13 @@
-import { handleAdminLogin } from '../_lib/adminAuth.js';
+import {
+  buildAdminSessionCookie,
+  handleAdminLogin,
+  HeaderMap,
+} from '../_lib/adminAuth.js';
 
 interface VercelRequestLike {
   method?: string;
   body?: unknown;
-  headers?: Record<string, string | string[] | undefined>;
+  headers?: HeaderMap;
 }
 
 interface VercelResponseLike {
@@ -42,5 +46,8 @@ export default function handler(req: VercelRequestLike, res: VercelResponseLike)
     : 'unknown';
 
   const result = handleAdminLogin(parsedBody, clientKey);
+  if (result.status >= 200 && result.status < 300 && typeof result.payload.token === 'string') {
+    res.setHeader('Set-Cookie', buildAdminSessionCookie(result.payload.token, req.headers));
+  }
   res.status(result.status).json(result.payload);
 }

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Search, ShoppingBag, User as UserIcon, Menu, X } from 'lucide-react';
-import { AppView, CategoryFilter, Language } from '../types';
+import { AppView, AuthUser, CategoryFilter, Language } from '../types';
 import { TranslationSet } from '../utils/translations';
 
 interface HeaderProps {
@@ -14,6 +14,7 @@ interface HeaderProps {
   onNavigate: (view: AppView, category?: CategoryFilter) => void;
   cartCount: number;
   onOpenCart: () => void;
+  user: AuthUser | null;
   isAdmin: boolean;
 }
 
@@ -28,6 +29,7 @@ export function Header({
   onNavigate,
   cartCount,
   onOpenCart,
+  user,
   isAdmin,
 }: HeaderProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -122,10 +124,19 @@ export function Header({
           <button
             type="button"
             onClick={() => handleNav('account')}
-            className="hidden sm:flex h-10 w-10 items-center justify-center text-[#141413] hover:text-[#7C1D28] transition-colors"
-            aria-label={t.account}
+            className={`relative hidden sm:flex h-10 w-10 items-center justify-center transition-colors ${
+              currentView === 'account' ? 'text-[#7C1D28]' : 'text-[#141413] hover:text-[#7C1D28]'
+            }`}
+            aria-label={user?.email ? `${t.account} (${user.email})` : t.account}
+            title={user?.email || t.account}
           >
             <UserIcon className="w-[18px] h-[18px]" />
+            {user && (
+              <span
+                aria-hidden="true"
+                className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[#2D6247] ring-2 ring-white"
+              />
+            )}
           </button>
 
           <button

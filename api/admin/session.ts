@@ -1,8 +1,8 @@
-import { verifyAdminToken } from '../_lib/adminAuth.js';
+import { HeaderMap, verifyAdminRequest } from '../_lib/adminAuth.js';
 
 interface VercelRequestLike {
   method?: string;
-  headers?: Record<string, string | string[] | undefined>;
+  headers?: HeaderMap;
 }
 
 interface VercelResponseLike {
@@ -21,14 +21,16 @@ export default function handler(req: VercelRequestLike, res: VercelResponseLike)
     return;
   }
 
-  const header = req.headers?.authorization;
-  const authHeader = Array.isArray(header) ? header[0] : header;
-  const verified = verifyAdminToken(authHeader);
+  const verified = verifyAdminRequest(req.headers);
 
   if (!verified.valid) {
     res.status(401).json({ valid: false });
     return;
   }
 
-  res.status(200).json({ valid: true, username: verified.username });
+  res.status(200).json({
+    valid: true,
+    username: verified.username,
+    expiresAt: verified.expiresAt,
+  });
 }

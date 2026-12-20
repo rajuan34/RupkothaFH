@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertCircle, ArrowLeft, Check, Copy } from 'lucide-react';
 import {
   AdvancePaymentMethod,
@@ -22,7 +22,7 @@ import {
   isValidBDPhone,
   normalizePhone,
 } from '../utils/validation';
-import { submitOrderToSupabase } from '../lib/supabase';
+import { isSupabaseConfigured, submitOrderToSupabase } from '../lib/supabase';
 import { SafeImage } from './SafeImage';
 import { BanglaQrCard } from './BanglaQrCard';
 
@@ -75,6 +75,12 @@ export function CheckoutView({
   const [numberCopied, setNumberCopied] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
+  useEffect(() => {
+    if (user?.displayName && !customerName) {
+      setCustomerName(user.displayName);
+    }
+  }, [user?.displayName, customerName]);
+
   const handleCopyNumber = async () => {
     const ok = await copyTextToClipboard(settings.merchantPhone);
     if (ok) {
@@ -88,12 +94,16 @@ export function CheckoutView({
   const discount = calculateDiscount(appliedCoupon, subtotal);
   const threshold = settings.freeDeliveryThreshold || 0;
   const qualifiesFree = threshold > 0 && subtotal >= threshold && subtotal > 0;
-  const deliveryFee = qualifiesFree ? 0 : settings.outsideDhakaDeliveryFee || 160;
+  const configuredFee =
+    deliveryLocation === 'dhaka' ? settings.dhakaDeliveryFee : settings.outsideDhakaDeliveryFee;
+  const resolvedFee =
+    typeof configuredFee === 'number' && Number.isFinite(configuredFee) ? configuredFee : 160;
+  const deliveryFee = qualifiesFree ? 0 : resolvedFee;
   const finalTotal = Math.max(0, subtotal - discount + deliveryFee);
 
   const isCod = paymentMethod === 'COD';
-  const payableNow = isCod ? COD_ADVANCE_AMOUNT : finalTotal;
-  const dueOnDelivery = isCod ? Math.max(0, finalTotal - COD_ADVANCE_AMOUNT) : 0;
+  const payableNow = isCod ? Math.min(COD_ADVANCE_AMOUNT, finalTotal) : finalTotal;
+  const dueOnDelivery = isCod ? Math.max(0, finalTotal - payableNow) : 0;
   const activeDigitalMethod: AdvancePaymentMethod = isCod ? advanceMethod : paymentMethod;
 
   const getDigitalMethodLabel = (method: AdvancePaymentMethod) => {
@@ -215,8 +225,18 @@ export function CheckoutView({
       const synced = await submitOrderToSupabase(newOrder, trackingDoc);
       onOrderComplete(newOrder, synced);
     } catch (error) {
-      console.warn('Order saved locally; cloud sync unavailable:', error);
-      onOrderComplete(newOrder, false);
+      if (isSupabaseConfigured) {
+        onNotify(
+          'error',
+          error instanceof Error
+            ? error.message
+            : lang === 'bn'
+            ? 'অর্ডার জমা দিতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।'
+            : 'Unable to submit order right now. Please try again.'
+        );
+      } else {
+        onOrderComplete(newOrder, false);
+      }
     } finally {
       setSubmitting(false);
     }

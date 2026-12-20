@@ -48,7 +48,10 @@ export function CartDrawer({
   const discount = calculateDiscount(appliedCoupon, subtotal);
   const threshold = settings.freeDeliveryThreshold || 0;
   const qualifiesFree = threshold > 0 && subtotal >= threshold && subtotal > 0;
-  const baseDeliveryFee = settings.outsideDhakaDeliveryFee || 160;
+  const configuredFee =
+    deliveryLocation === 'dhaka' ? settings.dhakaDeliveryFee : settings.outsideDhakaDeliveryFee;
+  const baseDeliveryFee =
+    typeof configuredFee === 'number' && Number.isFinite(configuredFee) ? configuredFee : 160;
   const deliveryFee = cart.length === 0 ? 0 : qualifiesFree ? 0 : baseDeliveryFee;
   const total = Math.max(0, subtotal - discount + deliveryFee);
 

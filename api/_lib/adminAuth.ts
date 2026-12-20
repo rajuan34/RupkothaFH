@@ -6,9 +6,12 @@ interface StoredAdminCredential {
   hash: string;
 }
 
-// Ephemeral session secret fallback when ADMIN_SESSION_SECRET is not set
+export const ADMIN_COOKIE_NAME = 'rfh_admin_session';
+const SESSION_TTL_SECONDS = 12 * 60 * 60; // 12 hours
+const SESSION_TTL_MS = SESSION_TTL_SECONDS * 1000;
+
+// Ephemeral session secret fallback when neither ADMIN_SESSION_SECRET nor env secrets are set
 const FALLBACK_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
-const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 
 // One-time in-memory fallback claim when env credentials are not yet configured
 let claimedAdmin: StoredAdminCredential | null = null;
@@ -18,8 +21,29 @@ const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 const MAX_ATTEMPTS = 10;
 const ATTEMPT_WINDOW_MS = 10 * 60 * 1000;
 
+export type HeaderMap = Record<string, string | string[] | undefined>;
+
+export function getSingleHeader(headers: HeaderMap | undefined, name: string): string | undefined {
+  if (!headers) return undefined;
+  const direct = headers[name] ?? headers[name.toLowerCase()];
+  if (Array.isArray(direct)) return direct[0];
+  return direct;
+}
+
 function getSessionSecret(): string {
-  return (process.env.ADMIN_SESSION_SECRET || '').trim() || FALLBACK_SESSION_SECRET;
+  const explicit = (process.env.ADMIN_SESSION_SECRET || '').trim();
+  if (explicit) return explicit;
+  // Derive a consistent key across serverless instances when env secrets exist
+  const seed = [
+    (process.env.ADMIN_PASSWORD || '').trim(),
+    (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || '').trim(),
+  ]
+    .filter(Boolean)
+    .join(':');
+  if (seed) {
+    return crypto.createHash('sha256').update(`rfh-admin-session-v1:${seed}`).digest('hex');
+  }
+  return FALLBACK_SESSION_SECRET;
 }
 
 function getEnvAdmin(): { username: string; password: string } | null {
@@ -54,19 +78,18 @@ function signToken(username: string): { token: string; expiresAt: number } {
   return { token: `${payload}.${sig}`, expiresAt };
 }
 
-export function verifyAdminToken(authHeader: string | undefined): {
+export function verifyRawToken(token: string | undefined): {
   valid: boolean;
   username?: string;
+  expiresAt?: number;
 } {
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return { valid: false };
-  }
-  const token = authHeader.slice(7).trim();
-  const dotIdx = token.indexOf('.');
+  if (!token) return { valid: false };
+  const trimmed = token.trim();
+  const dotIdx = trimmed.indexOf('.');
   if (dotIdx <= 0) return { valid: false };
 
-  const payload = token.slice(0, dotIdx);
-  const sig = token.slice(dotIdx + 1);
+  const payload = trimmed.slice(0, dotIdx);
+  const sig = trimmed.slice(dotIdx + 1);
   const expectedSig = crypto
     .createHmac('sha256', getSessionSecret())
     .update(payload)
@@ -87,10 +110,120 @@ export function verifyAdminToken(authHeader: string | undefined): {
     if (Date.now() > parsed.exp) {
       return { valid: false };
     }
-    return { valid: true, username: parsed.u };
+    return { valid: true, username: parsed.u, expiresAt: parsed.exp };
   } catch {
     return { valid: false };
   }
+}
+
+export function extractCookieValue(headers: HeaderMap | undefined, cookieName: string): string | undefined {
+  const cookieHeader = getSingleHeader(headers, 'cookie');
+  if (!cookieHeader) return undefined;
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = part.slice(0, eqIdx).trim();
+    if (key === cookieName) {
+      try {
+        return decodeURIComponent(part.slice(eqIdx + 1).trim());
+      } catch {
+        return part.slice(eqIdx + 1).trim();
+      }
+    }
+  }
+  return undefined;
+}
+
+export function verifyAdminToken(authHeader: string | undefined): {
+  valid: boolean;
+  username?: string;
+  expiresAt?: number;
+} {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return { valid: false };
+  }
+  return verifyRawToken(authHeader.slice(7).trim());
+}
+
+export function verifyAdminRequest(headers: HeaderMap | undefined): {
+  valid: boolean;
+  username?: string;
+  expiresAt?: number;
+  authSource?: 'bearer' | 'cookie';
+} {
+  const authHeader = getSingleHeader(headers, 'authorization');
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const verified = verifyRawToken(authHeader.slice(7).trim());
+    return verified.valid ? { ...verified, authSource: 'bearer' } : { valid: false };
+  }
+
+  const cookieToken = extractCookieValue(headers, ADMIN_COOKIE_NAME);
+  if (cookieToken) {
+    const verified = verifyRawToken(cookieToken);
+    return verified.valid ? { ...verified, authSource: 'cookie' } : { valid: false };
+  }
+
+  return { valid: false };
+}
+
+export function verifyAdminMutationCsrf(headers: HeaderMap | undefined): boolean {
+  const authHeader = getSingleHeader(headers, 'authorization');
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    return true;
+  }
+
+  const origin = getSingleHeader(headers, 'origin');
+  const expectedHost =
+    getSingleHeader(headers, 'x-forwarded-host') || getSingleHeader(headers, 'host') || '';
+  const cleanExpectedHost = expectedHost.split(',')[0].trim().toLowerCase();
+
+  let originMatched = false;
+  if (origin && cleanExpectedHost) {
+    try {
+      const originHost = new URL(origin).host.toLowerCase();
+      if (originHost !== cleanExpectedHost) {
+        return false;
+      }
+      originMatched = true;
+    } catch {
+      return false;
+    }
+  }
+
+  const requestedWith = getSingleHeader(headers, 'x-requested-with');
+  return originMatched || requestedWith === 'XMLHttpRequest';
+}
+
+function isLocalPlainHttp(headers: HeaderMap | undefined): boolean {
+  const proto = (getSingleHeader(headers, 'x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
+  if (proto === 'https') return false;
+  if (proto === 'http') return true;
+  const host = (
+    getSingleHeader(headers, 'x-forwarded-host') ||
+    getSingleHeader(headers, 'host') ||
+    ''
+  )
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (process.env.VERCEL === '1') return false;
+  return /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host);
+}
+
+export function buildAdminSessionCookie(token: string, headers: HeaderMap | undefined): string {
+  const encoded = encodeURIComponent(token);
+  if (isLocalPlainHttp(headers)) {
+    return `${ADMIN_COOKIE_NAME}=${encoded}; Path=/; Max-Age=${SESSION_TTL_SECONDS}; HttpOnly; SameSite=Lax`;
+  }
+  return `${ADMIN_COOKIE_NAME}=${encoded}; Path=/; Max-Age=${SESSION_TTL_SECONDS}; HttpOnly; Secure; SameSite=None; Partitioned`;
+}
+
+export function buildAdminLogoutCookie(headers: HeaderMap | undefined): string {
+  if (isLocalPlainHttp(headers)) {
+    return `${ADMIN_COOKIE_NAME}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax`;
+  }
+  return `${ADMIN_COOKIE_NAME}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=None; Partitioned`;
 }
 
 function checkRateLimit(clientKey: string): boolean {

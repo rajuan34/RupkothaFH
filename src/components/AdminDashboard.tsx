@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { FileText, LogOut, Pencil, Plus, Trash2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { FileText, LogOut, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import {
   ALL_ORDER_STATUSES,
   AuthUser,
@@ -31,8 +31,10 @@ import { AdminLoginView, AdminSession } from './AdminLoginView';
 interface AdminDashboardProps {
   user: AuthUser | null;
   adminSession: AdminSession | null;
+  adminAuthChecking: boolean;
   onAdminLogin: (session: AdminSession) => void;
   onAdminLogout: () => void;
+  onSessionExpired: () => void;
   onPersistLocal: (
     kind: 'products' | 'coupons' | 'settings',
     value: Product[] | Coupon[] | WebsiteSettings
@@ -57,8 +59,10 @@ type AdminTab = 'overview' | 'products' | 'orders' | 'coupons' | 'settings';
 export function AdminDashboard({
   user,
   adminSession,
+  adminAuthChecking,
   onAdminLogin,
   onAdminLogout,
+  onSessionExpired,
   onPersistLocal,
   lang,
   t,
@@ -76,6 +80,8 @@ export function AdminDashboard({
 }: AdminDashboardProps) {
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [syncing, setSyncing] = useState(false);
+  const [refreshingData, setRefreshingData] = useState(false);
+  const [stockModified, setStockModified] = useState(false);
 
   // Product form state
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
@@ -126,54 +132,103 @@ export function AdminDashboard({
   const isCloudAdmin = isAdminUser(user);
   const cloudSyncReady = serverSyncActive || isCloudAdmin;
 
+  const buildAdminHeaders = useCallback(
+    (includeJsonContentType = false): HeadersInit => ({
+      Accept: 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+      ...(includeJsonContentType ? { 'Content-Type': 'application/json' } : {}),
+      ...(adminSession?.token ? { Authorization: `Bearer ${adminSession.token}` } : {}),
+    }),
+    [adminSession?.token]
+  );
+
+  const loadAdminSnapshot = useCallback(
+    async (showFeedback = false) => {
+      if (!adminSession) {
+        setServerSyncActive(false);
+        return;
+      }
+      if (showFeedback) setRefreshingData(true);
+      try {
+        const res = await fetch('/api/admin/store', {
+          method: 'GET',
+          credentials: 'same-origin',
+          headers: buildAdminHeaders(false),
+          cache: 'no-store',
+        });
+        if (res.status === 401) {
+          onSessionExpired();
+          return;
+        }
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          configured?: boolean;
+          products?: Product[] | null;
+          coupons?: Coupon[] | null;
+          orders?: Order[] | null;
+          settings?: Partial<WebsiteSettings> | null;
+        };
+        setServerSyncActive(Boolean(data.configured));
+        if (Array.isArray(data.products) && data.products.length > 0) {
+          setProducts(data.products);
+        }
+        if (Array.isArray(data.coupons) && data.coupons.length > 0) {
+          setCoupons(data.coupons);
+        }
+        if (Array.isArray(data.orders)) {
+          setOrders(data.orders);
+        }
+        if (data.settings) {
+          setSettings((prev) => ({ ...prev, ...data.settings }));
+        }
+        if (showFeedback) {
+          onNotify('info', lang === 'bn' ? 'ডেটা রিফ্রেশ হয়েছে।' : 'Store data refreshed.');
+        }
+      } catch {
+        // Gracefully preserve local admin view when server DB is not configured yet
+      } finally {
+        if (showFeedback) setRefreshingData(false);
+      }
+    },
+    [
+      adminSession,
+      buildAdminHeaders,
+      lang,
+      onNotify,
+      onSessionExpired,
+      setCoupons,
+      setOrders,
+      setProducts,
+      setSettings,
+    ]
+  );
+
   useEffect(() => {
-    if (!adminSession?.token) {
+    if (!adminSession) {
       setServerSyncActive(false);
       return;
     }
-    let active = true;
-    fetch('/api/admin/store', {
-      headers: { Authorization: `Bearer ${adminSession.token}` },
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!active || !data) return;
-        setServerSyncActive(Boolean(data.configured));
-        if (Array.isArray(data.products) && data.products.length > 0) {
-          setProducts(data.products as Product[]);
-        }
-        if (Array.isArray(data.coupons) && data.coupons.length > 0) {
-          setCoupons(data.coupons as Coupon[]);
-        }
-        if (Array.isArray(data.orders) && data.orders.length > 0) {
-          setOrders(data.orders as Order[]);
-        }
-      })
-      .catch(() => {
-        // Gracefully preserve local admin view when server DB is not configured yet
-      });
-    return () => {
-      active = false;
-    };
-  }, [adminSession?.token, setCoupons, setOrders, setProducts]);
+    loadAdminSnapshot(false);
+  }, [adminSession, loadAdminSnapshot]);
 
   const postAdminSync = async (payload: Record<string, unknown>): Promise<boolean> => {
-    if (!adminSession?.token) return false;
-    try {
-      const res = await fetch('/api/admin/store', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminSession.token}`,
-        },
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) return false;
-      const data = (await res.json()) as { synced?: boolean };
-      return Boolean(data?.synced);
-    } catch {
-      return false;
+    if (!adminSession) return false;
+    const res = await fetch('/api/admin/store', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: buildAdminHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    if (res.status === 401) {
+      onSessionExpired();
+      throw new Error('Admin session expired. Please sign in again.');
     }
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errBody.error || `Sync failed (${res.status})`);
+    }
+    const data = (await res.json()) as { synced?: boolean };
+    return Boolean(data?.synced);
   };
 
   const totalRevenue = useMemo(
@@ -209,6 +264,15 @@ export function AdminDashboard({
     });
   }, [orders, orderSearch, orderStatusFilter]);
 
+  // Wait for cookie session check before showing login gate
+  if (adminAuthChecking) {
+    return (
+      <div className="min-h-[60vh] flex items-center justify-center px-4">
+        <p className="text-sm text-[#66635D]">{t.loading}</p>
+      </div>
+    );
+  }
+
   // WordPress-style Username & Password Auth Gate
   if (!adminSession) {
     return (
@@ -222,6 +286,7 @@ export function AdminDashboard({
 
   const resetProdForm = () => {
     setEditingProductId(null);
+    setStockModified(false);
     setProdForm({
       name: '',
       nameBn: '',
@@ -305,11 +370,17 @@ export function AdminDashboard({
     (colors.length ? colors : ['Standard']).forEach((color) => {
       (sizes.length ? sizes : ['Free Size']).forEach((size) => {
         const key = `${color}-${size}`;
-        variantStock[key] = existingProduct?.variantStock?.[key] ?? qty;
+        variantStock[key] =
+          editingProductId && !stockModified
+            ? existingProduct?.variantStock?.[key] ?? qty
+            : qty;
       });
     });
 
-    const safeImg = sanitizeUrl(prodForm.imageUrl);
+    const parsedImages = prodForm.imageUrl
+      .split(',')
+      .map((u) => sanitizeUrl(u))
+      .filter(Boolean);
     const id = editingProductId || `prod-${Date.now()}`;
     const payload: Product = {
       id,
@@ -333,7 +404,7 @@ export function AdminDashboard({
       fabric: prodForm.fabric.trim().slice(0, 150),
       material: prodForm.material.trim().slice(0, 150),
       careInstructions: prodForm.careInstructions.trim().slice(0, 500),
-      images: safeImg ? [safeImg] : existingProduct?.images || [],
+      images: parsedImages.length > 0 ? parsedImages : existingProduct?.images || [],
       isFeatured: prodForm.isFeatured,
       isNewArrival: existingProduct?.isNewArrival ?? true,
       isBestSeller: existingProduct?.isBestSeller ?? false,
@@ -346,17 +417,27 @@ export function AdminDashboard({
       : [payload, ...products];
 
     try {
-      const synced = await postAdminSync({ action: 'upsert_product', product: payload });
+      let synced = await postAdminSync({ action: 'upsert_product', product: payload });
       if (!synced && isCloudAdmin && supabase) {
         const { error } = await supabase
           .from('products')
           .upsert(productToRow(payload), { onConflict: 'id' });
         if (error) throw new Error(error.message);
+        synced = true;
       }
       setProducts(nextProducts);
       onPersistLocal('products', nextProducts);
       resetProdForm();
-      onNotify('success', editingProductId ? 'Product updated.' : 'Product added.');
+      onNotify(
+        synced ? 'success' : 'info',
+        synced
+          ? editingProductId
+            ? 'Product updated and synced to Supabase.'
+            : 'Product added and synced to Supabase.'
+          : editingProductId
+          ? 'Product updated locally.'
+          : 'Product added locally.'
+      );
     } catch (error) {
       setProducts(nextProducts);
       onPersistLocal('products', nextProducts);
@@ -371,7 +452,9 @@ export function AdminDashboard({
   };
 
   const handleEditProduct = (product: Product) => {
+    const firstStock = Object.values(product.variantStock || {})[0];
     setEditingProductId(product.id);
+    setStockModified(false);
     setProdForm({
       name: product.name,
       nameBn: product.nameBn || '',
@@ -383,11 +466,11 @@ export function AdminDashboard({
       sku: product.sku,
       colorsText: product.colors.join(', '),
       sizesText: product.sizes.join(', '),
-      defaultStock: '10',
+      defaultStock: String(typeof firstStock === 'number' ? firstStock : 10),
       fabric: product.fabric,
       material: product.material,
       careInstructions: product.careInstructions,
-      imageUrl: product.images[0] || '',
+      imageUrl: product.images.join(', '),
       published: product.published,
       isFeatured: Boolean(product.isFeatured),
     });
@@ -398,16 +481,26 @@ export function AdminDashboard({
     const updated: Product = { ...product, published: !product.published };
     const nextProducts = products.map((p) => (p.id === product.id ? updated : p));
     try {
-      const synced = await postAdminSync({ action: 'upsert_product', product: updated });
+      let synced = await postAdminSync({ action: 'upsert_product', product: updated });
       if (!synced && isCloudAdmin && supabase) {
         const { error } = await supabase
           .from('products')
           .upsert(productToRow(updated), { onConflict: 'id' });
         if (error) throw new Error(error.message);
+        synced = true;
       }
       setProducts(nextProducts);
       onPersistLocal('products', nextProducts);
-      onNotify('info', updated.published ? 'Product published.' : 'Product moved to draft.');
+      onNotify(
+        'info',
+        synced
+          ? updated.published
+            ? 'Product published.'
+            : 'Product moved to draft.'
+          : updated.published
+          ? 'Product published locally.'
+          : 'Product moved to draft locally.'
+      );
     } catch {
       setProducts(nextProducts);
       onPersistLocal('products', nextProducts);
@@ -418,14 +511,15 @@ export function AdminDashboard({
   const handleDeleteProduct = async (productId: string) => {
     const nextProducts = products.filter((p) => p.id !== productId);
     try {
-      const synced = await postAdminSync({ action: 'delete_product', id: productId });
+      let synced = await postAdminSync({ action: 'delete_product', id: productId });
       if (!synced && isCloudAdmin && supabase) {
         const { error } = await supabase.from('products').delete().eq('id', productId);
         if (error) throw new Error(error.message);
+        synced = true;
       }
       setProducts(nextProducts);
       onPersistLocal('products', nextProducts);
-      onNotify('info', 'Product deleted.');
+      onNotify('info', synced ? 'Product deleted.' : 'Product deleted locally.');
     } catch {
       setProducts(nextProducts);
       onPersistLocal('products', nextProducts);
@@ -487,7 +581,7 @@ export function AdminDashboard({
     };
 
     try {
-      const synced = await postAdminSync({
+      let synced = await postAdminSync({
         action: 'update_order',
         order: updatedOrder,
         tracking: updatedTracking,
@@ -505,9 +599,13 @@ export function AdminDashboard({
           .eq('id', order.id);
         if (ordErr) throw new Error(ordErr.message);
         await supabase.from('order_tracking').upsert(trackingToRow(updatedTracking), { onConflict: 'id' });
+        synced = true;
       }
       setOrders((prev) => prev.map((o) => (o.id === order.id ? updatedOrder : o)));
-      onNotify('success', `Order ${order.id} updated.`);
+      onNotify(
+        synced ? 'success' : 'info',
+        synced ? `Order ${order.id} updated.` : `Order ${order.id} updated locally.`
+      );
     } catch {
       setOrders((prev) => prev.map((o) => (o.id === order.id ? updatedOrder : o)));
       onNotify('info', `Order ${order.id} updated locally.`);
@@ -538,12 +636,13 @@ export function AdminDashboard({
 
     const nextCoupons = [newCoupon, ...coupons.filter((c) => c.id !== id)];
     try {
-      const synced = await postAdminSync({ action: 'upsert_coupon', coupon: newCoupon });
+      let synced = await postAdminSync({ action: 'upsert_coupon', coupon: newCoupon });
       if (!synced && isCloudAdmin && supabase) {
         const { error } = await supabase
           .from('coupons')
           .upsert(couponToRow(newCoupon), { onConflict: 'id' });
         if (error) throw new Error(error.message);
+        synced = true;
       }
       setCoupons(nextCoupons);
       onPersistLocal('coupons', nextCoupons);
@@ -555,7 +654,10 @@ export function AdminDashboard({
         expiryDate: '2027-12-31',
         usageLimit: '100',
       });
-      onNotify('success', `Coupon ${code} created.`);
+      onNotify(
+        synced ? 'success' : 'info',
+        synced ? `Coupon ${code} created.` : `Coupon ${code} saved locally.`
+      );
     } catch {
       setCoupons(nextCoupons);
       onPersistLocal('coupons', nextCoupons);
@@ -575,16 +677,22 @@ export function AdminDashboard({
     const updated: Coupon = { ...coupon, active: !coupon.active };
     const nextCoupons = coupons.map((c) => (c.id === coupon.id ? updated : c));
     try {
-      const synced = await postAdminSync({ action: 'upsert_coupon', coupon: updated });
+      let synced = await postAdminSync({ action: 'upsert_coupon', coupon: updated });
       if (!synced && isCloudAdmin && supabase) {
         const { error } = await supabase
           .from('coupons')
           .upsert(couponToRow(updated), { onConflict: 'id' });
         if (error) throw new Error(error.message);
+        synced = true;
       }
       setCoupons(nextCoupons);
       onPersistLocal('coupons', nextCoupons);
-      onNotify('info', `${coupon.code} ${updated.active ? 'activated' : 'paused'}.`);
+      onNotify(
+        'info',
+        synced
+          ? `${coupon.code} ${updated.active ? 'activated' : 'paused'}.`
+          : `${coupon.code} ${updated.active ? 'activated' : 'paused'} locally.`
+      );
     } catch {
       setCoupons(nextCoupons);
       onPersistLocal('coupons', nextCoupons);
@@ -595,14 +703,15 @@ export function AdminDashboard({
   const handleDeleteCoupon = async (couponId: string) => {
     const nextCoupons = coupons.filter((c) => c.id !== couponId);
     try {
-      const synced = await postAdminSync({ action: 'delete_coupon', id: couponId });
+      let synced = await postAdminSync({ action: 'delete_coupon', id: couponId });
       if (!synced && isCloudAdmin && supabase) {
         const { error } = await supabase.from('coupons').delete().eq('id', couponId);
         if (error) throw new Error(error.message);
+        synced = true;
       }
       setCoupons(nextCoupons);
       onPersistLocal('coupons', nextCoupons);
-      onNotify('info', 'Coupon removed.');
+      onNotify('info', synced ? 'Coupon removed.' : 'Coupon removed locally.');
     } catch {
       setCoupons(nextCoupons);
       onPersistLocal('coupons', nextCoupons);
@@ -664,6 +773,15 @@ export function AdminDashboard({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={refreshingData}
+            onClick={() => loadAdminSnapshot(true)}
+            className="h-9 px-3.5 border border-[#E6E3DD] bg-white text-xs font-medium text-[#141413] hover:border-[#141413] inline-flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshingData ? 'animate-spin' : ''}`} />
+            {t.refreshStatus}
+          </button>
           <button
             type="button"
             disabled={syncing}
@@ -885,7 +1003,10 @@ export function AdminDashboard({
                 min={0}
                 placeholder="Stock per variant"
                 value={prodForm.defaultStock}
-                onChange={(e) => setProdForm({ ...prodForm, defaultStock: e.target.value })}
+                onChange={(e) => {
+                  setStockModified(true);
+                  setProdForm({ ...prodForm, defaultStock: e.target.value });
+                }}
                 className="h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm tabular-nums"
               />
               <input

@@ -4,7 +4,7 @@ import { TranslationSet } from '../utils/translations';
 
 export interface AdminSession {
   username: string;
-  token: string;
+  token?: string;
   expiresAt?: number;
 }
 
@@ -36,6 +36,7 @@ export function AdminLoginView({ t, onAuthenticated, onBackToStore }: AdminLogin
       try {
         const res = await fetch('/api/admin/status', {
           method: 'GET',
+          credentials: 'same-origin',
           headers: { Accept: 'application/json' },
           cache: 'no-store',
         });
@@ -93,7 +94,12 @@ export function AdminLoginView({ t, onAuthenticated, onBackToStore }: AdminLogin
       const endpoint = needsSetup ? '/api/admin/setup' : '/api/admin/login';
       const res = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
         cache: 'no-store',
         body: JSON.stringify({ username: trimmedUser, password }),
       });

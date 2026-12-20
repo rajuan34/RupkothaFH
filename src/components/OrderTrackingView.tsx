@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Check, Search } from 'lucide-react';
 import {
   Language,
@@ -17,55 +17,81 @@ interface OrderTrackingViewProps {
 }
 
 export function OrderTrackingView({ orders, lang, t }: OrderTrackingViewProps) {
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('order') || params.get('id') || '';
+  });
   const [result, setResult] = useState<OrderTracking | null>(null);
   const [searched, setSearched] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  const handleSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleaned = query.trim().toUpperCase();
-    if (!cleaned) return;
+  const performLookup = useCallback(
+    async (rawQuery: string, syncUrl = true) => {
+      const trimmed = rawQuery.trim();
+      const cleaned = trimmed.toUpperCase();
+      if (!cleaned) return;
 
-    setLoading(true);
-    setSearched(true);
-    setResult(null);
-
-    try {
-      // Check local orders first (handles instant post-checkout & offline demo)
-      const localMatch = orders.find(
-        (o) => o.id.toUpperCase() === cleaned || o.phone === query.trim()
-      );
-      if (localMatch) {
-        setResult({
-          id: localMatch.id,
-          orderStatus: localMatch.orderStatus,
-          paymentStatus: localMatch.paymentStatus,
-          courier: localMatch.courier,
-          trackingNumber: localMatch.trackingNumber,
-          itemCount: localMatch.items.reduce((sum, i) => sum + i.quantity, 0),
-          total: localMatch.total,
-          updatedAt:
-            localMatch.statusHistory[localMatch.statusHistory.length - 1]?.timestamp ||
-            localMatch.createdAt,
-          statusHistory: localMatch.statusHistory,
-        });
-        return;
-      }
-
-      // Direct non-PII single-order lookup in Supabase via RPC
-      if (isValidOrderId(cleaned)) {
-        const tracked = await lookupTrackingInSupabase(cleaned);
-        if (tracked) {
-          setResult(tracked);
-          return;
+      if (syncUrl && isValidOrderId(cleaned)) {
+        const nextUrl = `/track-order?order=${encodeURIComponent(cleaned)}`;
+        if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+          window.history.replaceState({}, '', nextUrl);
         }
       }
-    } catch (error) {
-      console.warn('Tracking lookup failed:', error);
-    } finally {
-      setLoading(false);
+
+      setLoading(true);
+      setSearched(true);
+      setResult(null);
+
+      try {
+        const localMatch = orders.find(
+          (o) => o.id.toUpperCase() === cleaned || o.phone === trimmed
+        );
+        if (localMatch) {
+          setResult({
+            id: localMatch.id,
+            orderStatus: localMatch.orderStatus,
+            paymentStatus: localMatch.paymentStatus,
+            courier: localMatch.courier,
+            trackingNumber: localMatch.trackingNumber,
+            itemCount: localMatch.items.reduce((sum, i) => sum + i.quantity, 0),
+            total: localMatch.total,
+            updatedAt:
+              localMatch.statusHistory[localMatch.statusHistory.length - 1]?.timestamp ||
+              localMatch.createdAt,
+            statusHistory: localMatch.statusHistory,
+          });
+          return;
+        }
+
+        if (isValidOrderId(cleaned)) {
+          const tracked = await lookupTrackingInSupabase(cleaned);
+          if (tracked) {
+            setResult(tracked);
+            return;
+          }
+        }
+      } catch (error) {
+        console.warn('Tracking lookup failed:', error);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [orders]
+  );
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const initialOrder = params.get('order') || params.get('id') || '';
+    if (initialOrder) {
+      performLookup(initialOrder, false);
     }
+    // Run only once on mount for deep-linked tracking URLs
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await performLookup(query, true);
   };
 
   const currentIdx = result ? ORDER_FLOW_STATUSES.indexOf(result.orderStatus) : -1;

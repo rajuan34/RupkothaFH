@@ -6,6 +6,7 @@ import { formatBDT } from '../utils/validation';
 import {
   isSupabaseConfigured,
   logOut,
+  requestPasswordReset,
   resendVerificationEmail,
   signInWithEmailPassword,
   signInWithGoogle,
@@ -15,6 +16,7 @@ import { SafeImage } from './SafeImage';
 
 interface CustomerAccountViewProps {
   user: AuthUser | null;
+  authReady: boolean;
   orders: Order[];
   products: Product[];
   wishlist: string[];
@@ -28,6 +30,7 @@ interface CustomerAccountViewProps {
 
 export function CustomerAccountView({
   user,
+  authReady,
   orders,
   products,
   wishlist,
@@ -127,6 +130,33 @@ export function CustomerAccountView({
     }
   };
 
+  const handleResetPassword = async () => {
+    const cleanEmail = email.trim();
+    if (!cleanEmail) {
+      onNotify(
+        'error',
+        lang === 'bn' ? 'প্রথমে আপনার ইমেল ঠিকানা লিখুন।' : 'Enter your email address first.'
+      );
+      return;
+    }
+    try {
+      await requestPasswordReset(cleanEmail);
+      onNotify(
+        'success',
+        lang === 'bn'
+          ? 'পাসওয়ার্ড রিসেট লিংক আপনার ইমেলে পাঠানো হয়েছে।'
+          : 'Password reset link sent to your email.'
+      );
+    } catch (error) {
+      onNotify('error', error instanceof Error ? error.message : 'Unable to send reset email.');
+    }
+  };
+
+  const handleSignOut = async () => {
+    await logOut();
+    onNotify('info', lang === 'bn' ? 'সফলভাবে সাইন আউট হয়েছে।' : 'Signed out.');
+  };
+
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 py-12 lg:py-16 space-y-12">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-8 border-b border-[#E6E3DD]">
@@ -135,14 +165,14 @@ export function CustomerAccountView({
             {t.accountTitle}
           </h1>
           <p className="text-sm text-[#66635D] mt-1.5">
-            {user ? user.email : t.guestNote}
+            {!authReady ? t.loading : user ? user.email : t.guestNote}
           </p>
         </div>
 
         {user && (
           <button
             type="button"
-            onClick={() => logOut()}
+            onClick={handleSignOut}
             className="h-11 px-6 border border-[#E6E3DD] bg-white text-[#141413] text-xs font-medium hover:border-[#141413] whitespace-nowrap self-start sm:self-auto"
           >
             {t.signOut}
@@ -151,7 +181,12 @@ export function CustomerAccountView({
       </div>
 
       {/* Sign In / Create Account */}
-      {!user && (
+      {!authReady ? (
+        <section className="bg-white border border-[#E6E3DD] p-8 max-w-lg text-sm text-[#66635D]">
+          {t.loading}
+        </section>
+      ) : (
+        !user && (
         <section className="bg-white border border-[#E6E3DD] p-6 sm:p-8 max-w-lg space-y-5">
           <div className="flex items-center gap-4 border-b border-[#E6E3DD] pb-3">
             <button
@@ -222,31 +257,43 @@ export function CustomerAccountView({
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <button
-                type="submit"
-                disabled={signingIn || !isSupabaseConfigured}
-                className="h-10 px-6 bg-[#141413] text-white text-xs font-medium hover:bg-[#2A2927] disabled:bg-[#66635D]"
-              >
-                {signingIn
-                  ? t.loading
-                  : authMode === 'signin'
-                  ? lang === 'bn'
-                    ? 'সাইন ইন'
-                    : 'Sign In'
-                  : lang === 'bn'
-                  ? 'একাউন্ট তৈরি করুন'
-                  : 'Create Account'}
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="submit"
+                  disabled={signingIn || !isSupabaseConfigured}
+                  className="h-10 px-6 bg-[#141413] text-white text-xs font-medium hover:bg-[#2A2927] disabled:bg-[#66635D]"
+                >
+                  {signingIn
+                    ? t.loading
+                    : authMode === 'signin'
+                    ? lang === 'bn'
+                      ? 'সাইন ইন'
+                      : 'Sign In'
+                    : lang === 'bn'
+                    ? 'একাউন্ট তৈরি করুন'
+                    : 'Create Account'}
+                </button>
 
-              <button
-                type="button"
-                disabled={signingIn || !isSupabaseConfigured}
-                onClick={handleGoogleSignIn}
-                className="h-10 px-5 border border-[#E6E3DD] bg-white text-[#141413] text-xs font-medium hover:border-[#141413] disabled:opacity-50"
-              >
-                {t.signInWithGoogle}
-              </button>
+                <button
+                  type="button"
+                  disabled={signingIn || !isSupabaseConfigured}
+                  onClick={handleGoogleSignIn}
+                  className="h-10 px-5 border border-[#E6E3DD] bg-white text-[#141413] text-xs font-medium hover:border-[#141413] disabled:opacity-50"
+                >
+                  {t.signInWithGoogle}
+                </button>
+              </div>
+
+              {authMode === 'signin' && isSupabaseConfigured && (
+                <button
+                  type="button"
+                  onClick={handleResetPassword}
+                  className="text-xs text-[#66635D] hover:text-[#141413] underline underline-offset-4"
+                >
+                  {lang === 'bn' ? 'পাসওয়ার্ড ভুলে গেছেন?' : 'Forgot password?'}
+                </button>
+              )}
             </div>
 
             {!isSupabaseConfigured && (
@@ -258,6 +305,7 @@ export function CustomerAccountView({
             )}
           </form>
         </section>
+        )
       )}
 
       {/* Email Verification */}
