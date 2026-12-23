@@ -7,6 +7,7 @@ interface SafeImageProps {
   className?: string;
   fallbackLabel?: string;
   loading?: 'lazy' | 'eager';
+  draggable?: boolean;
 }
 
 export function SafeImage({
@@ -15,6 +16,7 @@ export function SafeImage({
   className = '',
   fallbackLabel,
   loading = 'lazy',
+  draggable,
 }: SafeImageProps) {
   const [failed, setFailed] = useState(false);
   const safeSrc = sanitizeUrl(src);
@@ -54,6 +56,7 @@ export function SafeImage({
       src={safeSrc}
       alt={alt}
       loading={loading}
+      draggable={draggable}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
       className={className}

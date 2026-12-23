@@ -691,6 +691,52 @@ function StorefrontApp() {
     notify('success', t.addedToBag);
   };
 
+  const buyNow = (product: Product, color: string, size: string, qty: number = 1) => {
+    const maxStock = product.variantStock?.[`${color}-${size}`] ?? 0;
+    if (maxStock <= 0) {
+      notify('error', t.selectVariant);
+      return;
+    }
+
+    const cartId = `${product.id}-${color}-${size}`;
+    setCart((prev) => {
+      const existing = prev.find((item) => item.cartId === cartId);
+      if (existing) {
+        return prev.map((item) =>
+          item.cartId === cartId
+            ? { ...item, quantity: Math.min(item.quantity + qty, maxStock), maxStock }
+            : item
+        );
+      }
+      return [
+        ...prev,
+        {
+          cartId,
+          productId: product.id,
+          name: product.name,
+          nameBn: product.nameBn,
+          price: product.discountPrice ?? product.regularPrice,
+          image: product.images[0] || '',
+          selectedColor: color,
+          selectedSize: size,
+          quantity: Math.min(qty, maxStock),
+          maxStock,
+        },
+      ];
+    });
+
+    trackAddToCart({
+      id: product.id,
+      name: product.name,
+      price: product.discountPrice ?? product.regularPrice,
+      quantity: qty,
+    });
+    setIsCartOpen(false);
+    setCurrentView('checkout');
+    pushRouteUrl('/checkout', false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const removeFromCart = (cartId: string) => {
     setCart((prev) => prev.filter((item) => item.cartId !== cartId));
   };
@@ -866,14 +912,36 @@ function StorefrontApp() {
         {currentView === 'product' && selectedProduct && (
           <ProductDetailView
             product={selectedProduct}
+            allProducts={products}
+            wishlist={wishlist}
+            settings={settings}
             lang={lang}
             t={t}
             isWishlisted={wishlist.includes(selectedProduct.id)}
             onToggleWishlist={toggleWishlist}
             onAddToCart={addToCart}
+            onBuyNow={buyNow}
+            onSelectProduct={handleSelectProduct}
             onBack={() => navigate('catalog', selectedProduct.category)}
+            onNavigateHome={() => navigate('home')}
+            onNavigateCategory={(cat) => navigate('catalog', cat)}
+            onNavigateSubcategory={(cat, sub) => {
+              setSelectedCategory(cat);
+              setSelectedSubcategory(sub);
+              setCurrentView('catalog');
+              pushRouteUrl(
+                getViewPath('catalog', { category: cat, subcategory: sub, searchQuery: '' }),
+                false
+              );
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
             onOpenSizeGuide={() => setSizeGuideOpen(true)}
             deliveryInfo={deliveryInfo}
+            returnPolicy={
+              lang === 'bn'
+                ? settings.returnPolicyBn || settings.returnPolicy
+                : settings.returnPolicy
+            }
             defaultReviewerName={user?.displayName || ''}
           />
         )}
