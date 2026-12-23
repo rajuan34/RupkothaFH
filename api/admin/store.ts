@@ -1,9 +1,14 @@
 import {
+  getSingleHeader,
   HeaderMap,
   verifyAdminMutationCsrf,
   verifyAdminRequest,
 } from '../_lib/adminAuth.js';
-import { fetchAdminSnapshot, handleAdminStoreMutation } from '../_lib/supabaseAdmin.js';
+import {
+  fetchAdminSnapshot,
+  handleAdminStoreMutation,
+  verifyActorStillActive,
+} from '../_lib/supabaseAdmin.js';
 
 interface VercelRequestLike {
   method?: string;
@@ -17,18 +22,25 @@ interface VercelResponseLike {
   json(body: unknown): void;
 }
 
+function getBaseUrl(headers: HeaderMap): string {
+  const host = (getSingleHeader(headers, 'x-forwarded-host') || getSingleHeader(headers, 'host') || '').split(',')[0].trim();
+  const proto = (getSingleHeader(headers, 'x-forwarded-proto') || 'https').split(',')[0].trim();
+  return host ? `${proto}://${host}` : '';
+}
+
 export default async function handler(req: VercelRequestLike, res: VercelResponseLike) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
 
-  const verified = verifyAdminRequest(req.headers);
+  const rawVerified = verifyAdminRequest(req.headers);
+  const verified = await verifyActorStillActive(rawVerified);
   if (!verified.valid) {
     res.status(401).json({ error: 'Unauthorized' });
     return;
   }
 
   if (req.method === 'GET') {
-    const result = await fetchAdminSnapshot();
+    const result = await fetchAdminSnapshot(verified);
     res.status(result.status).json(result.payload);
     return;
   }
@@ -49,7 +61,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     } else if (req.body && typeof req.body === 'object') {
       parsedBody = req.body as Record<string, unknown>;
     }
-    const result = await handleAdminStoreMutation(parsedBody);
+    const result = await handleAdminStoreMutation(parsedBody, verified, getBaseUrl(req.headers));
     res.status(result.status).json(result.payload);
     return;
   }

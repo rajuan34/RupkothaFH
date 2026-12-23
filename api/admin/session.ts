@@ -1,4 +1,5 @@
 import { HeaderMap, verifyAdminRequest } from '../_lib/adminAuth.js';
+import { verifyActorStillActive } from '../_lib/supabaseAdmin.js';
 
 interface VercelRequestLike {
   method?: string;
@@ -11,7 +12,7 @@ interface VercelResponseLike {
   json(body: unknown): void;
 }
 
-export default function handler(req: VercelRequestLike, res: VercelResponseLike) {
+export default async function handler(req: VercelRequestLike, res: VercelResponseLike) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
 
@@ -21,7 +22,8 @@ export default function handler(req: VercelRequestLike, res: VercelResponseLike)
     return;
   }
 
-  const verified = verifyAdminRequest(req.headers);
+  const rawVerified = verifyAdminRequest(req.headers);
+  const verified = await verifyActorStillActive(rawVerified);
 
   if (!verified.valid) {
     res.status(401).json({ valid: false });
@@ -31,6 +33,9 @@ export default function handler(req: VercelRequestLike, res: VercelResponseLike)
   res.status(200).json({
     valid: true,
     username: verified.username,
+    role: verified.role,
+    staffId: verified.staffId,
+    permissions: verified.permissions,
     expiresAt: verified.expiresAt,
   });
 }

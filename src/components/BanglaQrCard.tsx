@@ -114,7 +114,7 @@ export function BanglaQrCard({
         </div>
         <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5">
           <p className="text-sm font-medium text-[#141413]">
-            Rupkotha Fashion House ·{' '}
+            Rupkotha ·{' '}
             <span className="font-mono tabular-nums">{merchantPhone}</span>
           </p>
           <button

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowLeft, Check, Copy } from 'lucide-react';
 import {
   AdvancePaymentMethod,
@@ -23,6 +23,7 @@ import {
   normalizePhone,
 } from '../utils/validation';
 import { isSupabaseConfigured, submitOrderToSupabase } from '../lib/supabase';
+import { trackBeginCheckout } from '../utils/analytics';
 import { SafeImage } from './SafeImage';
 import { BanglaQrCard } from './BanglaQrCard';
 
@@ -101,6 +102,76 @@ export function CheckoutView({
   const deliveryFee = qualifiesFree ? 0 : resolvedFee;
   const finalTotal = Math.max(0, subtotal - discount + deliveryFee);
 
+  const checkoutDraftIdRef = useRef<string>(`abd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+  const checkoutCompletedRef = useRef(false);
+  const draftTimerRef = useRef<number | null>(null);
+  const draftAbortRef = useRef<AbortController | null>(null);
+  const beginTrackedRef = useRef(false);
+
+  const cancelPendingAbandonedSync = () => {
+    if (draftTimerRef.current !== null) {
+      window.clearTimeout(draftTimerRef.current);
+      draftTimerRef.current = null;
+    }
+    if (draftAbortRef.current) {
+      draftAbortRef.current.abort();
+      draftAbortRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    if (cart.length > 0 && !beginTrackedRef.current) {
+      beginTrackedRef.current = true;
+      trackBeginCheckout(
+        finalTotal,
+        cart.reduce((sum, item) => sum + item.quantity, 0)
+      );
+    }
+  }, [cart, finalTotal]);
+
+  useEffect(() => {
+    if (checkoutCompletedRef.current || cart.length === 0) {
+      cancelPendingAbandonedSync();
+      return;
+    }
+    const cleanPhone = normalizePhone(phone);
+    // Only track as an abandoned checkout once the customer enters a valid mobile number
+    if (!isValidBDPhone(cleanPhone)) {
+      cancelPendingAbandonedSync();
+      return;
+    }
+    cancelPendingAbandonedSync();
+    draftTimerRef.current = window.setTimeout(() => {
+      draftTimerRef.current = null;
+      if (checkoutCompletedRef.current) return;
+      const controller = new AbortController();
+      draftAbortRef.current = controller;
+      fetch('/api/events', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          type: 'abandoned_checkout',
+          id: checkoutDraftIdRef.current,
+          customerName: customerName.trim(),
+          phone: cleanPhone,
+          district,
+          address: address.trim(),
+          items: cart,
+          subtotal,
+          progressStep: trxId.trim() ? 'payment_step' : address.trim() ? 'address_step' : 'contact_step',
+        }),
+      })
+        .catch(() => {})
+        .finally(() => {
+          if (draftAbortRef.current === controller) {
+            draftAbortRef.current = null;
+          }
+        });
+    }, 1500);
+    return () => cancelPendingAbandonedSync();
+  }, [customerName, phone, district, address, trxId, cart, subtotal]);
+
   const isCod = paymentMethod === 'COD';
   const payableNow = isCod ? Math.min(COD_ADVANCE_AMOUNT, finalTotal) : finalTotal;
   const dueOnDelivery = isCod ? Math.max(0, finalTotal - payableNow) : 0;
@@ -152,6 +223,8 @@ export function CheckoutView({
       return;
     }
 
+    checkoutCompletedRef.current = true;
+    cancelPendingAbandonedSync();
     setSubmitting(true);
 
     const nowIso = new Date().toISOString();
@@ -223,9 +296,25 @@ export function CheckoutView({
 
     try {
       const synced = await submitOrderToSupabase(newOrder, trackingDoc);
+      checkoutCompletedRef.current = true;
+      cancelPendingAbandonedSync();
+      // Trigger server-side atomic stock deduction and remove matching abandoned checkout draft
+      fetch('/api/events', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        keepalive: true,
+        body: JSON.stringify({
+          type: 'order_created',
+          orderId: newOrder.id,
+          abandonedId: checkoutDraftIdRef.current,
+          abandonedCheckoutId: checkoutDraftIdRef.current,
+          order: newOrder,
+        }),
+      }).catch(() => {});
       onOrderComplete(newOrder, synced);
     } catch (error) {
       if (isSupabaseConfigured) {
+        checkoutCompletedRef.current = false;
         onNotify(
           'error',
           error instanceof Error

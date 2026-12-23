@@ -5,6 +5,7 @@ import { getSubcategoryLabel, TranslationSet } from '../utils/translations';
 import { copyTextToClipboard, formatBDT } from '../utils/validation';
 import { SafeImage } from './SafeImage';
 import { getFirstAvailableVariant } from './ProductCard';
+import { ProductReviewsSection } from './ProductReviewsSection';
 
 interface ProductDetailViewProps {
   product: Product;
@@ -16,6 +17,7 @@ interface ProductDetailViewProps {
   onBack: () => void;
   onOpenSizeGuide: () => void;
   deliveryInfo: string;
+  defaultReviewerName?: string;
 }
 
 export function ProductDetailView({
@@ -28,6 +30,7 @@ export function ProductDetailView({
   onBack,
   onOpenSizeGuide,
   deliveryInfo,
+  defaultReviewerName,
 }: ProductDetailViewProps) {
   const initialVariant = getFirstAvailableVariant(product);
   const [selectedImage, setSelectedImage] = useState(product.images[0] || '');
@@ -141,7 +144,7 @@ export function ProductDetailView({
                 </span>
               )}
               <span className={`text-xs font-medium ml-auto ${isAvailable ? 'text-[#2D6247]' : 'text-[#7C1D28]'}`}>
-                {isAvailable ? `${t.inStock} · ${availableStock} ${t.onlyLeft}` : t.outOfStock}
+                {isAvailable ? t.inStock : t.outOfStock}
               </span>
             </div>
           </div>
@@ -291,6 +294,14 @@ export function ProductDetailView({
           </dl>
         </div>
       </div>
+
+      {/* Customer Reviews (stored in private GitHub repository) */}
+      <ProductReviewsSection
+        productId={product.id}
+        productName={product.name}
+        lang={lang}
+        defaultAuthorName={defaultReviewerName}
+      />
 
       {/* Mobile sticky buy bar */}
       <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#E6E3DD] px-4 py-3 flex items-center justify-between gap-4 no-print">

@@ -1,4 +1,4 @@
-import { AppView, CategoryFilter, Language, Product } from '../types';
+import { AppView, CategoryFilter, CmsPageSlug, Language, Product } from '../types';
 
 export interface ParsedRoute {
   view: AppView;
@@ -6,7 +6,17 @@ export interface ParsedRoute {
   subcategory: string;
   searchQuery: string;
   productToken: string | null;
+  pageSlug?: CmsPageSlug;
 }
+
+const CMS_PATHS: Record<string, CmsPageSlug> = {
+  '/about': 'about',
+  '/contact': 'contact',
+  '/delivery-policy': 'delivery-policy',
+  '/return-policy': 'return-policy',
+  '/privacy-policy': 'privacy-policy',
+  '/terms': 'terms',
+};
 
 export function slugify(text: string): string {
   return text
@@ -68,6 +78,7 @@ export function getViewPath(
     subcategory?: string;
     searchQuery?: string;
     product?: Product | null;
+    pageSlug?: CmsPageSlug;
   }
 ): string {
   switch (view) {
@@ -83,6 +94,8 @@ export function getViewPath(
       return '/account';
     case 'admin':
       return '/admin';
+    case 'page':
+      return opts?.pageSlug ? `/${opts.pageSlug}` : '/about';
     case 'catalog': {
       const cat = opts?.category || 'all';
       const base =
@@ -121,6 +134,17 @@ export function parseLocation(pathname: string, search: string): ParsedRoute {
       subcategory: 'all',
       searchQuery: '',
       productToken: null,
+    };
+  }
+
+  if (CMS_PATHS[lower]) {
+    return {
+      view: 'page',
+      category: 'all',
+      subcategory: 'all',
+      searchQuery: '',
+      productToken: null,
+      pageSlug: CMS_PATHS[lower],
     };
   }
 
@@ -226,9 +250,9 @@ export function parseLocation(pathname: string, search: string): ParsedRoute {
 export function getDocumentTitle(
   view: AppView,
   lang: Language,
-  opts?: { category?: CategoryFilter; product?: Product | null }
+  opts?: { category?: CategoryFilter; product?: Product | null; pageSlug?: CmsPageSlug }
 ): string {
-  const brand = lang === 'bn' ? 'রূপকথা ফ্যাশন হাউজ' : 'Rupkotha Fashion House';
+  const brand = lang === 'bn' ? 'রূপকথা' : 'Rupkotha';
   switch (view) {
     case 'product':
       if (opts?.product) {
@@ -255,6 +279,18 @@ export function getDocumentTitle(
       return `${lang === 'bn' ? 'আমার অ্যাকাউন্ট' : 'My Account'} — ${brand}`;
     case 'admin':
       return `${lang === 'bn' ? 'অ্যাডমিন প্যানেল' : 'Admin Dashboard'} — ${brand}`;
+    case 'page': {
+      const titles: Record<CmsPageSlug, string> = {
+        about: lang === 'bn' ? 'আমাদের সম্পর্কে' : 'About Us',
+        contact: lang === 'bn' ? 'যোগাযোগ' : 'Contact Us',
+        'delivery-policy': lang === 'bn' ? 'ডেলিভারি নীতিমালা' : 'Delivery Policy',
+        'return-policy': lang === 'bn' ? 'রিটার্ন নীতিমালা' : 'Return Policy',
+        'privacy-policy': lang === 'bn' ? 'গোপনীয়তা নীতিমালা' : 'Privacy Policy',
+        terms: lang === 'bn' ? 'শর্তাবলী' : 'Terms & Conditions',
+      };
+      const label = opts?.pageSlug ? titles[opts.pageSlug] : titles.about;
+      return `${label} — ${brand}`;
+    }
     case 'home':
     default:
       return `${brand} — ${lang === 'bn' ? 'নারী ও শিশুদের পোশাক' : "Women's & Baby Wear"}`;

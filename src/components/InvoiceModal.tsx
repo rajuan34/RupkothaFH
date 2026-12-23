@@ -12,7 +12,14 @@ interface InvoiceModalProps {
   onClose: () => void;
 }
 
-export function InvoiceModal({ order, lang, t, onClose }: InvoiceModalProps) {
+export function InvoiceModal({ order, settings, lang, t, onClose }: InvoiceModalProps) {
+  const brandName = settings.storeName?.trim() || t.brandFull;
+  const address =
+    lang === 'bn'
+      ? settings.storeAddressBn?.trim() || settings.storeAddress?.trim() || 'মা লক্ষ্মী সুপার মার্কেট, ত্রিশাল, ময়মনসিংহ'
+      : settings.storeAddress?.trim() || 'Ma Lokkhi Super Market, Trishal, Mymensingh';
+  const phone = settings.merchantPhone?.trim() || '+880 1961258862';
+
   return (
     <div
       className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto print-only-area"
@@ -23,9 +30,9 @@ export function InvoiceModal({ order, lang, t, onClose }: InvoiceModalProps) {
       <div className="bg-white max-w-2xl w-full p-6 sm:p-10 border border-[#E6E3DD] shadow-2xl space-y-8 print-only-area">
         <div className="flex items-start justify-between gap-4 pb-6 border-b border-[#E6E3DD]">
           <div>
-            <h2 className="font-serif text-2xl font-normal text-[#141413]">{t.brandFull}</h2>
+            <h2 className="font-serif text-2xl font-normal text-[#141413]">{brandName}</h2>
             <p className="text-xs text-[#66635D] mt-1">
-              Ma Lokkhi Super Market, Trishal, Mymensingh · +880 1961258862
+              {address} · {phone}
             </p>
           </div>
           <div className="flex items-start gap-4">

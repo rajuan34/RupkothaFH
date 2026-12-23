@@ -1,5 +1,5 @@
 import React from 'react';
-import { AppView, CategoryFilter, Language, WebsiteSettings } from '../types';
+import { AppView, CategoryFilter, CmsPageSlug, Language, WebsiteSettings } from '../types';
 import { TranslationSet } from '../utils/translations';
 
 interface FooterProps {
@@ -7,12 +7,26 @@ interface FooterProps {
   t: TranslationSet;
   settings: WebsiteSettings;
   onNavigate: (view: AppView, category?: CategoryFilter) => void;
+  onOpenPage?: (slug: CmsPageSlug) => void;
 }
 
-export function Footer({ lang, t, settings, onNavigate }: FooterProps) {
-  const aboutText = lang === 'bn' ? settings.aboutUsBn || settings.aboutUs : settings.aboutUs;
+export function Footer({ lang, t, settings, onNavigate, onOpenPage }: FooterProps) {
+  const aboutText =
+    lang === 'bn'
+      ? settings.footerTaglineBn || settings.aboutUsBn || settings.footerTagline || settings.aboutUs
+      : settings.footerTagline || settings.aboutUs;
   const deliveryText =
     lang === 'bn' ? settings.deliveryInfoBn || settings.deliveryInfo : settings.deliveryInfo;
+
+  const brandName = settings.storeName?.trim() || t.brandFull;
+  const storeAddress =
+    lang === 'bn'
+      ? settings.storeAddressBn?.trim() ||
+        settings.storeAddress?.trim() ||
+        'মা লক্ষ্মী সুপার মার্কেট, ত্রিশাল, ময়মনসিংহ, বাংলাদেশ'
+      : settings.storeAddress?.trim() ||
+        'Ma Lokkhi Super Market, Trishal, Mymensingh, Bangladesh';
+  const contactPhone = settings.merchantPhone?.trim() || '+880 1961258862';
 
   return (
     <footer className="bg-[#141413] text-[#F4F2EE] border-t border-[#2A2927] no-print">
@@ -20,7 +34,7 @@ export function Footer({ lang, t, settings, onNavigate }: FooterProps) {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-10 lg:gap-12">
           <div className="space-y-4">
             <h2 className="font-serif text-2xl font-normal text-white tracking-tight">
-              {t.brandFull}
+              {brandName}
             </h2>
             <p className="text-sm text-[#B8B4AC] leading-relaxed max-w-xs">{aboutText}</p>
           </div>
@@ -74,12 +88,8 @@ export function Footer({ lang, t, settings, onNavigate }: FooterProps) {
               {lang === 'bn' ? 'যোগাযোগ' : 'Contact'}
             </h3>
             <ul className="space-y-2.5 text-sm text-[#E6E3DD]">
-              <li>
-                {lang === 'bn'
-                  ? 'মা লক্ষ্মী সুপার মার্কেট, ত্রিশাল, ময়মনসিংহ, বাংলাদেশ'
-                  : 'Ma Lokkhi Super Market, Trishal, Mymensingh, Bangladesh'}
-              </li>
-              <li className="tabular-nums">+880 1961258862</li>
+              <li>{storeAddress}</li>
+              <li className="tabular-nums">{contactPhone}</li>
               <li className="text-[#B8B4AC] space-y-1">
                 <div>
                   {lang === 'bn'
@@ -106,31 +116,55 @@ export function Footer({ lang, t, settings, onNavigate }: FooterProps) {
           </div>
         </div>
 
-        <div className="mt-14 pt-6 border-t border-[#2A2927] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-[#A39F97]">
-          <p>© {new Date().getFullYear()} {t.brandFull}. All rights reserved.</p>
-          <div className="flex items-center gap-6">
-            <button
-              type="button"
-              onClick={() => onNavigate('account')}
-              className="hover:text-white transition-colors"
-            >
-              {t.account}
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('admin')}
-              className="hover:text-white transition-colors"
-            >
-              {t.admin}
-            </button>
-            <a
-              href="https://www.facebook.com/share/1G6nv9WQfN/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:text-white transition-colors"
-            >
-              Facebook
-            </a>
+        <div className="mt-14 pt-6 border-t border-[#2A2927] flex flex-col gap-4 text-xs text-[#A39F97]">
+          {onOpenPage && (
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              <button type="button" onClick={() => onOpenPage('about')} className="hover:text-white transition-colors">
+                {lang === 'bn' ? 'আমাদের সম্পর্কে' : 'About Us'}
+              </button>
+              <button type="button" onClick={() => onOpenPage('contact')} className="hover:text-white transition-colors">
+                {lang === 'bn' ? 'যোগাযোগ' : 'Contact'}
+              </button>
+              <button type="button" onClick={() => onOpenPage('delivery-policy')} className="hover:text-white transition-colors">
+                {lang === 'bn' ? 'ডেলিভারি নীতিমালা' : 'Delivery Policy'}
+              </button>
+              <button type="button" onClick={() => onOpenPage('return-policy')} className="hover:text-white transition-colors">
+                {lang === 'bn' ? 'রিটার্ন নীতিমালা' : 'Return Policy'}
+              </button>
+              <button type="button" onClick={() => onOpenPage('privacy-policy')} className="hover:text-white transition-colors">
+                {lang === 'bn' ? 'গোপনীয়তা নীতিমালা' : 'Privacy Policy'}
+              </button>
+              <button type="button" onClick={() => onOpenPage('terms')} className="hover:text-white transition-colors">
+                {lang === 'bn' ? 'শর্তাবলী' : 'Terms'}
+              </button>
+            </div>
+          )}
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <p>© {new Date().getFullYear()} {brandName}. All rights reserved.</p>
+            <div className="flex items-center gap-6">
+              <button
+                type="button"
+                onClick={() => onNavigate('account')}
+                className="hover:text-white transition-colors"
+              >
+                {t.account}
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('admin')}
+                className="hover:text-white transition-colors"
+              >
+                {t.admin}
+              </button>
+              <a
+                href="https://www.facebook.com/share/1G6nv9WQfN/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-white transition-colors"
+              >
+                Facebook
+              </a>
+            </div>
           </div>
         </div>
       </div>

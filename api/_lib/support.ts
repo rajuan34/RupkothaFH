@@ -66,7 +66,7 @@ export function buildFallbackSupportReply(message: string, language: 'en' | 'bn'
     ) {
       return 'বর্তমানে RUPKOTHA10 কোডে ১০% ছাড় (ন্যূনতম ৳২,০০০ অর্ডারে) এবং EID500 কোডে ৳৫০০ ছাড় (ন্যূনতম ৳৫,০০০ অর্ডারে) পাওয়া যাচ্ছে।';
     }
-    return 'রূপকথা ফ্যাশন হাউজে স্বাগতম। ঠিকানা: মা লক্ষ্মী সুপার মার্কেট, ত্রিশাল, ময়মনসিংহ। অর্ডার, ডেলিভারি চার্জ (সারা বাংলাদেশে ফ্ল্যাট ৳১৬০), পেমেন্ট (বিকাশ ও নগদ পার্সোনাল: 01795465214, বাংলা কিউআর, ক্যাশ অন ডেলিভারি) বা সাইজ গাইড সম্পর্কে জানতে লিখুন। সরাসরি কথা বলতে কল করুন: +880 1961258862 (শনি–বৃহস্পতি: সকাল ১০টা – রাত ৯:৩০টা, শুক্রবার: দুপুর ৩:৩০ – রাত ৯:৩০টা)।';
+    return 'রূপকথায় স্বাগতম। ঠিকানা: মা লক্ষ্মী সুপার মার্কেট, ত্রিশাল, ময়মনসিংহ। অর্ডার, ডেলিভারি চার্জ (সারা বাংলাদেশে ফ্ল্যাট ৳১৬০), পেমেন্ট (বিকাশ ও নগদ পার্সোনাল: 01795465214, বাংলা কিউআর, ক্যাশ অন ডেলিভারি) বা সাইজ গাইড সম্পর্কে জানতে লিখুন। সরাসরি কথা বলতে কল করুন: +880 1961258862 (শনি–বৃহস্পতি: সকাল ১০টা – রাত ৯:৩০টা, শুক্রবার: দুপুর ৩:৩০ – রাত ৯:৩০টা)।';
   }
 
   if (
@@ -118,7 +118,7 @@ export function buildFallbackSupportReply(message: string, language: 'en' | 'bn'
   ) {
     return 'Current codes you can apply in your bag: RUPKOTHA10 for 10% off orders over ৳2,000, and EID500 for ৳500 off orders over ৳5,000.';
   }
-  return 'Thank you for contacting Rupkotha Fashion House (Ma Lokkhi Super Market, Trishal, Mymensingh). I can help with delivery (flat ৳160 nationwide across Bangladesh), payment methods (Personal bKash/Nagad: 01795465214, Bangla QR, COD with ৳160 advance), size guides, order tracking, or returns. Reach us at +880 1961258862 (Sat–Thu: 10 AM – 9:30 PM, Friday: 3:30 PM – 9:30 PM).';
+  return 'Thank you for contacting Rupkotha (Ma Lokkhi Super Market, Trishal, Mymensingh). I can help with delivery (flat ৳160 nationwide across Bangladesh), payment methods (Personal bKash/Nagad: 01795465214, Bangla QR, COD with ৳160 advance), size guides, order tracking, or returns. Reach us at +880 1961258862 (Sat–Thu: 10 AM – 9:30 PM, Friday: 3:30 PM – 9:30 PM).';
 }
 
 function sanitizeHistory(raw: unknown): SupportHistoryItem[] {
@@ -188,7 +188,7 @@ export async function generateSupportReply(body: {
         messages: [
           {
             role: 'system',
-            content: `You are a courteous, concise human-style customer support representative for Rupkotha Fashion House, a Bangladeshi women's and baby clothing boutique located at Ma Lokkhi Super Market, Trishal, Mymensingh, Bangladesh.
+            content: `You are a courteous, concise human-style customer support representative for Rupkotha, a Bangladeshi women's and baby clothing boutique located at Ma Lokkhi Super Market, Trishal, Mymensingh, Bangladesh.
 Store facts:
 - Address: Ma Lokkhi Super Market, Trishal, Mymensingh, Bangladesh.
 - Delivery: Flat ৳160 nationwide across all of Bangladesh (1–5 business days).

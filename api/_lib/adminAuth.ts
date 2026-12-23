@@ -1,4 +1,11 @@
 import crypto from 'crypto';
+import {
+  AdminPermission,
+  ALL_PERMISSIONS,
+  ROLE_DEFAULT_PERMISSIONS,
+  StaffRole,
+  VerifiedActor,
+} from './rbac.js';
 
 interface StoredAdminCredential {
   username: string;
@@ -6,17 +13,25 @@ interface StoredAdminCredential {
   hash: string;
 }
 
+export interface StaffLookupRecord {
+  id: string;
+  username: string;
+  display_name: string;
+  role: StaffRole;
+  permissions: AdminPermission[];
+  password_salt: string;
+  password_hash: string;
+  active: boolean;
+  token_version: number;
+}
+
 export const ADMIN_COOKIE_NAME = 'rfh_admin_session';
 const SESSION_TTL_SECONDS = 12 * 60 * 60; // 12 hours
 const SESSION_TTL_MS = SESSION_TTL_SECONDS * 1000;
 
-// Ephemeral session secret fallback when neither ADMIN_SESSION_SECRET nor env secrets are set
 const FALLBACK_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
-
-// One-time in-memory fallback claim when env credentials are not yet configured
 let claimedAdmin: StoredAdminCredential | null = null;
 
-// Basic per-IP failed login throttling
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 const MAX_ATTEMPTS = 10;
 const ATTEMPT_WINDOW_MS = 10 * 60 * 1000;
@@ -33,7 +48,6 @@ export function getSingleHeader(headers: HeaderMap | undefined, name: string): s
 function getSessionSecret(): string {
   const explicit = (process.env.ADMIN_SESSION_SECRET || '').trim();
   if (explicit) return explicit;
-  // Derive a consistent key across serverless instances when env secrets exist
   const seed = [
     (process.env.ADMIN_PASSWORD || '').trim(),
     (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || '').trim(),
@@ -41,7 +55,7 @@ function getSessionSecret(): string {
     .filter(Boolean)
     .join(':');
   if (seed) {
-    return crypto.createHash('sha256').update(`rfh-admin-session-v1:${seed}`).digest('hex');
+    return crypto.createHash('sha256').update(`rfh-admin-session-v2:${seed}`).digest('hex');
   }
   return FALLBACK_SESSION_SECRET;
 }
@@ -53,24 +67,37 @@ function getEnvAdmin(): { username: string; password: string } | null {
   return { username, password };
 }
 
-function hashPassword(password: string, salt?: string): { salt: string; hash: string } {
+export function hashPassword(password: string, salt?: string): { salt: string; hash: string } {
   const useSalt = salt || crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(password, useSalt, 64).toString('hex');
   return { salt: useSalt, hash: derived };
 }
 
-function safeStringEqual(a: string, b: string): boolean {
+export function safeStringEqual(a: string, b: string): boolean {
   const bufA = Buffer.from(a);
   const bufB = Buffer.from(b);
   if (bufA.length !== bufB.length) return false;
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-function signToken(username: string): { token: string; expiresAt: number } {
+function signToken(params: {
+  username: string;
+  role: StaffRole;
+  staffId?: string;
+  permissions: AdminPermission[];
+  tokenVersion?: number;
+}): { token: string; expiresAt: number } {
   const expiresAt = Date.now() + SESSION_TTL_MS;
-  const payload = Buffer.from(JSON.stringify({ u: username, exp: expiresAt })).toString(
-    'base64url'
-  );
+  const payload = Buffer.from(
+    JSON.stringify({
+      u: params.username,
+      r: params.role,
+      sid: params.staffId || undefined,
+      p: params.permissions,
+      tv: params.tokenVersion ?? 1,
+      exp: expiresAt,
+    })
+  ).toString('base64url');
   const sig = crypto
     .createHmac('sha256', getSessionSecret())
     .update(payload)
@@ -78,11 +105,7 @@ function signToken(username: string): { token: string; expiresAt: number } {
   return { token: `${payload}.${sig}`, expiresAt };
 }
 
-export function verifyRawToken(token: string | undefined): {
-  valid: boolean;
-  username?: string;
-  expiresAt?: number;
-} {
+export function verifyRawToken(token: string | undefined): VerifiedActor {
   if (!token) return { valid: false };
   const trimmed = token.trim();
   const dotIdx = trimmed.indexOf('.');
@@ -102,6 +125,10 @@ export function verifyRawToken(token: string | undefined): {
   try {
     const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
       u?: string;
+      r?: StaffRole;
+      sid?: string;
+      p?: AdminPermission[];
+      tv?: number;
       exp?: number;
     };
     if (typeof parsed.u !== 'string' || typeof parsed.exp !== 'number') {
@@ -110,7 +137,25 @@ export function verifyRawToken(token: string | undefined): {
     if (Date.now() > parsed.exp) {
       return { valid: false };
     }
-    return { valid: true, username: parsed.u, expiresAt: parsed.exp };
+    const role: StaffRole =
+      parsed.r === 'super_admin' || parsed.r === 'admin' || parsed.r === 'moderator'
+        ? parsed.r
+        : 'super_admin';
+    const permissions = Array.isArray(parsed.p)
+      ? parsed.p
+      : role === 'super_admin'
+      ? [...ALL_PERMISSIONS]
+      : [...ROLE_DEFAULT_PERMISSIONS[role]];
+
+    return {
+      valid: true,
+      username: parsed.u,
+      role,
+      staffId: typeof parsed.sid === 'string' ? parsed.sid : undefined,
+      permissions,
+      tokenVersion: typeof parsed.tv === 'number' ? parsed.tv : 1,
+      expiresAt: parsed.exp,
+    };
   } catch {
     return { valid: false };
   }
@@ -135,23 +180,14 @@ export function extractCookieValue(headers: HeaderMap | undefined, cookieName: s
   return undefined;
 }
 
-export function verifyAdminToken(authHeader: string | undefined): {
-  valid: boolean;
-  username?: string;
-  expiresAt?: number;
-} {
+export function verifyAdminToken(authHeader: string | undefined): VerifiedActor {
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return { valid: false };
   }
   return verifyRawToken(authHeader.slice(7).trim());
 }
 
-export function verifyAdminRequest(headers: HeaderMap | undefined): {
-  valid: boolean;
-  username?: string;
-  expiresAt?: number;
-  authSource?: 'bearer' | 'cookie';
-} {
+export function verifyAdminRequest(headers: HeaderMap | undefined): VerifiedActor {
   const authHeader = getSingleHeader(headers, 'authorization');
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const verified = verifyRawToken(authHeader.slice(7).trim());
@@ -229,9 +265,7 @@ export function buildAdminLogoutCookie(headers: HeaderMap | undefined): string {
 function checkRateLimit(clientKey: string): boolean {
   const now = Date.now();
   const entry = loginAttempts.get(clientKey);
-  if (!entry || now > entry.resetAt) {
-    return true;
-  }
+  if (!entry || now > entry.resetAt) return true;
   return entry.count < MAX_ATTEMPTS;
 }
 
@@ -294,10 +328,11 @@ export function handleAdminSetup(body: {
   const { salt, hash } = hashPassword(password);
   claimedAdmin = { username, salt, hash };
 
-  const { token, expiresAt } = signToken(username);
+  const permissions = [...ALL_PERMISSIONS];
+  const { token, expiresAt } = signToken({ username, role: 'super_admin', permissions });
   return {
     status: 201,
-    payload: { ok: true, username, token, expiresAt },
+    payload: { ok: true, username, role: 'super_admin', permissions, token, expiresAt },
   };
 }
 
@@ -319,37 +354,72 @@ export function handleAdminLogin(
     return { status: 400, payload: { error: 'Enter both username and password.' } };
   }
 
-  // Env vars always take precedence over any claimed fallback
   const envAdmin = getEnvAdmin();
   if (envAdmin) {
     const userOk = safeStringEqual(username.toLowerCase(), envAdmin.username.toLowerCase());
     const passOk = safeStringEqual(password, envAdmin.password);
     if (userOk && passOk) {
       clearAttempts(clientKey);
-      const { token, expiresAt } = signToken(envAdmin.username);
-      return { status: 200, payload: { ok: true, username: envAdmin.username, token, expiresAt } };
+      const permissions = [...ALL_PERMISSIONS];
+      const { token, expiresAt } = signToken({
+        username: envAdmin.username,
+        role: 'super_admin',
+        permissions,
+      });
+      return {
+        status: 200,
+        payload: { ok: true, username: envAdmin.username, role: 'super_admin', permissions, token, expiresAt },
+      };
     }
-    recordFailedAttempt(clientKey);
-    return { status: 401, payload: { error: 'Invalid username or password.' } };
-  }
-
-  if (!claimedAdmin) {
-    return {
-      status: 409,
-      payload: { error: 'No admin account configured yet. Complete first-time setup.' },
-    };
-  }
-
-  const userOk = safeStringEqual(username.toLowerCase(), claimedAdmin.username.toLowerCase());
-  const { hash } = hashPassword(password, claimedAdmin.salt);
-  const passOk = safeStringEqual(hash, claimedAdmin.hash);
-
-  if (userOk && passOk) {
-    clearAttempts(clientKey);
-    const { token, expiresAt } = signToken(claimedAdmin.username);
-    return { status: 200, payload: { ok: true, username: claimedAdmin.username, token, expiresAt } };
+  } else if (claimedAdmin) {
+    const userOk = safeStringEqual(username.toLowerCase(), claimedAdmin.username.toLowerCase());
+    const { hash } = hashPassword(password, claimedAdmin.salt);
+    const passOk = safeStringEqual(hash, claimedAdmin.hash);
+    if (userOk && passOk) {
+      clearAttempts(clientKey);
+      const permissions = [...ALL_PERMISSIONS];
+      const { token, expiresAt } = signToken({
+        username: claimedAdmin.username,
+        role: 'super_admin',
+        permissions,
+      });
+      return {
+        status: 200,
+        payload: {
+          ok: true,
+          username: claimedAdmin.username,
+          role: 'super_admin',
+          permissions,
+          token,
+          expiresAt,
+        },
+      };
+    }
   }
 
   recordFailedAttempt(clientKey);
   return { status: 401, payload: { error: 'Invalid username or password.' } };
+}
+
+export function issueStaffSession(staff: StaffLookupRecord): {
+  token: string;
+  expiresAt: number;
+  permissions: AdminPermission[];
+} {
+  const permissions =
+    staff.role === 'super_admin'
+      ? [...ALL_PERMISSIONS]
+      : Array.isArray(staff.permissions) && staff.permissions.length > 0
+      ? staff.permissions
+      : [...ROLE_DEFAULT_PERMISSIONS[staff.role]];
+
+  const { token, expiresAt } = signToken({
+    username: staff.username,
+    role: staff.role,
+    staffId: staff.id,
+    permissions,
+    tokenVersion: staff.token_version,
+  });
+
+  return { token, expiresAt, permissions };
 }

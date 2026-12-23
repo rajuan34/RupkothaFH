@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Check, Search } from 'lucide-react';
+import React, { useCallback, useState } from 'react';
+import { Check, Phone, Search, Shield } from 'lucide-react';
 import {
   Language,
   ORDER_FLOW_STATUSES,
@@ -16,23 +16,41 @@ interface OrderTrackingViewProps {
   t: TranslationSet;
 }
 
+function phoneMatches(a: string, b: string): boolean {
+  const digitsA = a.replace(/\D/g, '').slice(-10);
+  const digitsB = b.replace(/\D/g, '').slice(-10);
+  return digitsA.length >= 10 && digitsA === digitsB;
+}
+
 export function OrderTrackingView({ orders, lang, t }: OrderTrackingViewProps) {
-  const [query, setQuery] = useState(() => {
+  const [orderIdInput, setOrderIdInput] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get('order') || params.get('id') || '';
   });
+  const [phoneInput, setPhoneInput] = useState('');
   const [result, setResult] = useState<OrderTracking | null>(null);
   const [searched, setSearched] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
   const [loading, setLoading] = useState(false);
 
   const performLookup = useCallback(
-    async (rawQuery: string, syncUrl = true) => {
-      const trimmed = rawQuery.trim();
-      const cleaned = trimmed.toUpperCase();
-      if (!cleaned) return;
+    async (rawId: string, rawPhone: string) => {
+      const cleanedId = rawId.trim().toUpperCase();
+      const cleanedPhone = rawPhone.trim();
+      setErrorMsg('');
+      setResult(null);
 
-      if (syncUrl && isValidOrderId(cleaned)) {
-        const nextUrl = `/track-order?order=${encodeURIComponent(cleaned)}`;
+      if (!cleanedId || !cleanedPhone) {
+        setErrorMsg(
+          lang === 'bn'
+            ? 'নিরাপত্তার জন্য অর্ডার আইডি এবং নিবন্ধিত ফোন নম্বর উভয়ই দিন।'
+            : 'For your privacy, please enter both your Order ID and registered phone number.'
+        );
+        return;
+      }
+
+      if (isValidOrderId(cleanedId)) {
+        const nextUrl = `/track-order?order=${encodeURIComponent(cleanedId)}`;
         if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
           window.history.replaceState({}, '', nextUrl);
         }
@@ -40,11 +58,56 @@ export function OrderTrackingView({ orders, lang, t }: OrderTrackingViewProps) {
 
       setLoading(true);
       setSearched(true);
-      setResult(null);
 
       try {
+        // 1. Verify through backend endpoint (never exposes orders by ID alone)
+        const apiRes = await fetch('/api/track-order', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ orderId: cleanedId, phone: cleanedPhone }),
+        });
+
+        if (apiRes.ok) {
+          const data = (await apiRes.json()) as { tracking?: OrderTracking };
+          if (data.tracking) {
+            setResult(data.tracking);
+            return;
+          }
+        }
+
+        // 2. If server endpoint unavailable (503), check local session orders with matching phone + RPC
+        if (apiRes.status === 503 || apiRes.status >= 500) {
+          const localMatch = orders.find(
+            (o) => o.id.toUpperCase() === cleanedId && phoneMatches(o.phone, cleanedPhone)
+          );
+          if (localMatch) {
+            setResult({
+              id: localMatch.id,
+              orderStatus: localMatch.orderStatus,
+              paymentStatus: localMatch.paymentStatus,
+              courier: localMatch.courier,
+              trackingNumber: localMatch.trackingNumber,
+              itemCount: localMatch.items.reduce((sum, i) => sum + i.quantity, 0),
+              total: localMatch.total,
+              updatedAt:
+                localMatch.statusHistory[localMatch.statusHistory.length - 1]?.timestamp ||
+                localMatch.createdAt,
+              statusHistory: localMatch.statusHistory,
+            });
+            return;
+          }
+
+          if (isValidOrderId(cleanedId)) {
+            const tracked = await lookupTrackingInSupabase(cleanedId, cleanedPhone);
+            if (tracked) {
+              setResult(tracked);
+              return;
+            }
+          }
+        }
+      } catch {
         const localMatch = orders.find(
-          (o) => o.id.toUpperCase() === cleaned || o.phone === trimmed
+          (o) => o.id.toUpperCase() === cleanedId && phoneMatches(o.phone, cleanedPhone)
         );
         if (localMatch) {
           setResult({
@@ -62,36 +125,16 @@ export function OrderTrackingView({ orders, lang, t }: OrderTrackingViewProps) {
           });
           return;
         }
-
-        if (isValidOrderId(cleaned)) {
-          const tracked = await lookupTrackingInSupabase(cleaned);
-          if (tracked) {
-            setResult(tracked);
-            return;
-          }
-        }
-      } catch (error) {
-        console.warn('Tracking lookup failed:', error);
       } finally {
         setLoading(false);
       }
     },
-    [orders]
+    [orders, lang]
   );
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const initialOrder = params.get('order') || params.get('id') || '';
-    if (initialOrder) {
-      performLookup(initialOrder, false);
-    }
-    // Run only once on mount for deep-linked tracking URLs
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    await performLookup(query, true);
+    await performLookup(orderIdInput, phoneInput);
   };
 
   const currentIdx = result ? ORDER_FLOW_STATUSES.indexOf(result.orderStatus) : -1;
@@ -105,36 +148,65 @@ export function OrderTrackingView({ orders, lang, t }: OrderTrackingViewProps) {
           {t.trackingTitle}
         </h1>
         <p className="text-sm text-[#66635D] leading-relaxed">{t.trackingSubtitle}</p>
+        <p className="text-xs text-[#66635D] inline-flex items-center gap-1.5">
+          <Shield className="w-3.5 h-3.5 text-[#2D6247]" />
+          {lang === 'bn'
+            ? 'আপনার গোপনীয়তা সুরক্ষার জন্য অর্ডার আইডি ও ফোন নম্বর উভয়ই যাচাই করা হয়।'
+            : 'Both Order ID and registered phone number are required to protect customer privacy.'}
+        </p>
       </div>
 
-      <form onSubmit={handleSearch} className="max-w-lg mx-auto flex gap-2 mb-14">
-        <div className="relative flex-1">
+      <form
+        onSubmit={handleSearch}
+        className="max-w-2xl mx-auto grid grid-cols-1 sm:grid-cols-12 gap-3 mb-6"
+      >
+        <div className="relative sm:col-span-5">
           <Search className="w-4 h-4 text-[#66635D] absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            required
+            value={orderIdInput}
+            onChange={(e) => setOrderIdInput(e.target.value)}
             placeholder={t.orderIdPlaceholder}
+            className="w-full h-12 pl-10 pr-4 bg-white border border-[#E6E3DD] text-sm font-mono text-[#141413]"
+          />
+        </div>
+        <div className="relative sm:col-span-4">
+          <Phone className="w-4 h-4 text-[#66635D] absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="tel"
+            required
+            value={phoneInput}
+            onChange={(e) => setPhoneInput(e.target.value)}
+            placeholder={lang === 'bn' ? 'ফোন নম্বর (01XXXXXXXXX)' : 'Phone (01XXXXXXXXX)'}
             className="w-full h-12 pl-10 pr-4 bg-white border border-[#E6E3DD] text-sm font-mono text-[#141413]"
           />
         </div>
         <button
           type="submit"
           disabled={loading}
-          className="h-12 px-7 bg-[#141413] text-white text-xs font-medium tracking-wide hover:bg-[#2A2927] disabled:bg-[#66635D] whitespace-nowrap"
+          className="sm:col-span-3 h-12 px-5 bg-[#141413] text-white text-xs font-medium tracking-wide hover:bg-[#2A2927] disabled:bg-[#66635D] whitespace-nowrap"
         >
           {loading ? t.loading : t.lookupOrder}
         </button>
       </form>
 
-      {searched && !loading && !result && (
+      {errorMsg && (
+        <div className="max-w-2xl mx-auto mb-8 p-3 bg-[#FAF3F4] border border-[#E5C9CD] text-xs text-[#7C1D28] text-center">
+          {errorMsg}
+        </div>
+      )}
+
+      {searched && !loading && !result && !errorMsg && (
         <div className="bg-white border border-[#E6E3DD] p-10 text-center text-sm text-[#66635D]">
-          {t.orderNotFound}
+          {lang === 'bn'
+            ? 'এই অর্ডার আইডি ও ফোন নম্বরের কোনো মিল পাওয়া যায়নি। তথ্য যাচাই করে আবার চেষ্টা করুন।'
+            : 'No order matched both the Order ID and phone number. Please double-check your details.'}
         </div>
       )}
 
       {result && (
-        <div className="bg-white border border-[#E6E3DD] p-6 sm:p-10 space-y-8">
+        <div className="bg-white border border-[#E6E3DD] p-6 sm:p-10 space-y-8 mt-8">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-[#E6E3DD]">
             <div>
               <p className="text-xs text-[#66635D]">{t.orderId}</p>
@@ -204,7 +276,10 @@ export function OrderTrackingView({ orders, lang, t }: OrderTrackingViewProps) {
               </h3>
               <ol className="divide-y divide-[#F0EDE7]">
                 {[...result.statusHistory].reverse().map((entry, idx) => (
-                  <li key={`${entry.timestamp}-${idx}`} className="py-3 flex flex-col sm:flex-row sm:justify-between gap-1 text-sm">
+                  <li
+                    key={`${entry.timestamp}-${idx}`}
+                    className="py-3 flex flex-col sm:flex-row sm:justify-between gap-1 text-sm"
+                  >
                     <div>
                       <span className="font-medium text-[#141413]">
                         {getStatusLabel(entry.status, lang)}

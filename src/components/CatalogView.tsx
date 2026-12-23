@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { SlidersHorizontal } from 'lucide-react';
 import {
   BABY_SUBCATEGORIES,
@@ -91,6 +91,27 @@ export function CatalogView({
       return Number(Boolean(b.isFeatured)) - Number(Boolean(a.isFeatured));
     });
   }, [products, selectedCategory, selectedSubcategory, searchQuery, wishlist, sortBy, inStockOnly]);
+
+  const lastLoggedQuery = useRef('');
+  useEffect(() => {
+    const clean = searchQuery.trim();
+    if (clean.length < 2) return;
+    const timer = window.setTimeout(() => {
+      if (lastLoggedQuery.current === clean.toLowerCase()) return;
+      lastLoggedQuery.current = clean.toLowerCase();
+      fetch('/api/events', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'search',
+          keyword: clean,
+          resultCount: filtered.length,
+          matchedProductIds: filtered.slice(0, 10).map((p) => p.id),
+        }),
+      }).catch(() => {});
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery, filtered]);
 
   const heading =
     selectedCategory === 'women'

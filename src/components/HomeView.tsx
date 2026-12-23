@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
-import { AppView, CategoryFilter, Language, Product, WebsiteSettings } from '../types';
+import { AppView, Banner, CategoryFilter, Language, Product, WebsiteSettings } from '../types';
 import { TranslationSet } from '../utils/translations';
 import { SafeImage } from './SafeImage';
 import { ProductCard } from './ProductCard';
@@ -10,11 +10,13 @@ interface HomeViewProps {
   t: TranslationSet;
   settings: WebsiteSettings;
   products: Product[];
+  banners?: Banner[];
   wishlist: string[];
   onToggleWishlist: (id: string) => void;
   onSelectProduct: (product: Product) => void;
   onQuickAdd: (product: Product, color: string, size: string) => void;
   onNavigate: (view: AppView, category?: CategoryFilter) => void;
+  onNavigateUrl?: (url: string) => void;
   onOpenSupport: () => void;
 }
 
@@ -23,21 +25,67 @@ export function HomeView({
   t,
   settings,
   products,
+  banners = [],
   wishlist,
   onToggleWishlist,
   onSelectProduct,
   onQuickAdd,
   onNavigate,
+  onNavigateUrl,
   onOpenSupport,
 }: HomeViewProps) {
   const [featuredTab, setFeaturedTab] = useState<'all' | 'women' | 'baby'>('all');
+  const [bannerIndex, setBannerIndex] = useState(0);
 
-  const heroTitle = lang === 'bn' ? settings.heroTitleBn || settings.heroTitle : settings.heroTitle;
-  const heroSubtitle =
-    lang === 'bn' ? settings.heroSubtitleBn || settings.heroSubtitle : settings.heroSubtitle;
+  const activeBanners = useMemo(
+    () =>
+      banners
+        .filter((b) => b.active && b.imageUrl)
+        .sort((a, b) => a.displayOrder - b.displayOrder),
+    [banners]
+  );
+  const safeBannerIdx = activeBanners.length > 0 ? bannerIndex % activeBanners.length : 0;
+  const currentBanner = activeBanners.length > 0 ? activeBanners[safeBannerIdx] : null;
+
+  const heroTitle = currentBanner
+    ? lang === 'bn'
+      ? currentBanner.titleBn || currentBanner.title
+      : currentBanner.title
+    : lang === 'bn'
+    ? settings.heroTitleBn || settings.heroTitle
+    : settings.heroTitle;
+  const heroSubtitle = currentBanner
+    ? lang === 'bn'
+      ? currentBanner.subtitleBn || currentBanner.subtitle || ''
+      : currentBanner.subtitle || ''
+    : lang === 'bn'
+    ? settings.heroSubtitleBn || settings.heroSubtitle
+    : settings.heroSubtitle;
+  const heroImage = currentBanner ? currentBanner.imageUrl : settings.heroImage;
   const aboutText = lang === 'bn' ? settings.aboutUsBn || settings.aboutUs : settings.aboutUs;
   const returnPolicy =
     lang === 'bn' ? settings.returnPolicyBn || settings.returnPolicy : settings.returnPolicy;
+  const deliverySummary = (
+    lang === 'bn' ? settings.deliveryInfoBn || settings.deliveryInfo : settings.deliveryInfo
+  )?.trim();
+  const dhakaFee = Number.isFinite(settings.dhakaDeliveryFee) ? settings.dhakaDeliveryFee : 160;
+  const outsideFee = Number.isFinite(settings.outsideDhakaDeliveryFee)
+    ? settings.outsideDhakaDeliveryFee
+    : dhakaFee;
+  const feeSummary =
+    dhakaFee === outsideFee
+      ? lang === 'bn'
+        ? `ঢাকাসহ সারাদেশে ৳${dhakaFee} অগ্রিম (বিকাশ, নগদ ও বাংলা কিউআর)`
+        : `৳${dhakaFee} advance delivery via bKash, Nagad & Bangla QR`
+      : lang === 'bn'
+      ? `ঢাকায় ৳${dhakaFee} · ঢাকার বাইরে ৳${outsideFee} অগ্রিম`
+      : `৳${dhakaFee} Dhaka · ৳${outsideFee} outside Dhaka advance`;
+  const freeSummary =
+    settings.freeDeliveryThreshold > 0
+      ? lang === 'bn'
+        ? `৳${settings.freeDeliveryThreshold}+ অর্ডারে ফ্রি ডেলিভারি`
+        : `Free delivery on orders ৳${settings.freeDeliveryThreshold}+`
+      : feeSummary;
 
   const published = useMemo(() => products.filter((p) => p.published), [products]);
 
@@ -53,7 +101,7 @@ export function HomeView({
       <section className="relative bg-[#141413] text-white overflow-hidden">
         <div className="relative min-h-[540px] lg:min-h-[680px] flex items-end">
           <SafeImage
-            src={settings.heroImage}
+            src={heroImage}
             alt={heroTitle}
             loading="eager"
             className="absolute inset-0 w-full h-full object-cover object-center"
@@ -70,45 +118,95 @@ export function HomeView({
                 {heroSubtitle}
               </p>
               <div className="flex flex-wrap items-center gap-4 pt-2">
-                <button
-                  type="button"
-                  onClick={() => onNavigate('catalog', 'women')}
-                  className="h-12 px-7 bg-white text-[#141413] text-xs font-medium tracking-wide inline-flex items-center gap-2 hover:bg-[#F4F2EE] transition-colors"
-                >
-                  {t.exploreWomen}
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('catalog', 'baby')}
-                  className="h-12 px-7 border border-white/60 text-white text-xs font-medium tracking-wide hover:bg-white/10 transition-colors"
-                >
-                  {t.exploreBaby}
-                </button>
+                {currentBanner ? (
+                  <a
+                    href={currentBanner.linkUrl || '/shop'}
+                    onClick={(e) => {
+                      const target = (currentBanner.linkUrl || '/shop').trim();
+                      if (onNavigateUrl && !/^https?:\/\//i.test(target)) {
+                        e.preventDefault();
+                        onNavigateUrl(target);
+                      }
+                    }}
+                    className="h-12 px-7 bg-white text-[#141413] text-xs font-medium tracking-wide inline-flex items-center gap-2 hover:bg-[#F4F2EE] transition-colors"
+                  >
+                    {lang === 'bn'
+                      ? currentBanner.ctaLabelBn || currentBanner.ctaLabel || 'দেখুন'
+                      : currentBanner.ctaLabel || 'Explore'}
+                    <ArrowRight className="w-4 h-4" />
+                  </a>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('catalog', 'women')}
+                      className="h-12 px-7 bg-white text-[#141413] text-xs font-medium tracking-wide inline-flex items-center gap-2 hover:bg-[#F4F2EE] transition-colors"
+                    >
+                      {t.exploreWomen}
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('catalog', 'baby')}
+                      className="h-12 px-7 border border-white/60 text-white text-xs font-medium tracking-wide hover:bg-white/10 transition-colors"
+                    >
+                      {t.exploreBaby}
+                    </button>
+                  </>
+                )}
               </div>
+              {activeBanners.length > 1 && (
+                <div className="flex items-center gap-2 pt-3">
+                  {activeBanners.map((b, idx) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => setBannerIndex(idx)}
+                      aria-label={`Show banner ${idx + 1}`}
+                      className={`h-1.5 transition-all ${
+                        idx === bannerIndex % activeBanners.length
+                          ? 'w-8 bg-white'
+                          : 'w-4 bg-white/40 hover:bg-white/70'
+                      }`}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>
       </section>
 
-      {/* Compact Store Guarantees Strip */}
+      {/* Compact Store Guarantees Strip (Reflects Live CMS & Settings) */}
       <section className="bg-white border-b border-[#E6E3DD]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-10 py-6 grid grid-cols-2 lg:grid-cols-4 gap-6 text-sm">
           <div>
             <p className="font-medium text-[#141413]">{t.promiseDeliveryTitle}</p>
-            <p className="text-xs text-[#66635D] mt-0.5 tabular-nums">{t.promiseDeliveryDesc}</p>
+            <p className="text-xs text-[#66635D] mt-0.5 tabular-nums">
+              {deliverySummary || t.promiseDeliveryDesc}
+            </p>
           </div>
           <div>
-            <p className="font-medium text-[#141413]">{t.promiseFreeTitle}</p>
-            <p className="text-xs text-[#66635D] mt-0.5 tabular-nums">{t.promiseFreeDesc}</p>
+            <p className="font-medium text-[#141413]">
+              {settings.freeDeliveryThreshold > 0
+                ? lang === 'bn'
+                  ? 'ফ্রি ডেলিভারি'
+                  : 'Free Delivery'
+                : t.promiseFreeTitle}
+            </p>
+            <p className="text-xs text-[#66635D] mt-0.5 tabular-nums">{freeSummary}</p>
           </div>
           <div>
             <p className="font-medium text-[#141413]">{t.promisePaymentTitle}</p>
-            <p className="text-xs text-[#66635D] mt-0.5">{t.promisePaymentDesc}</p>
+            <p className="text-xs text-[#66635D] mt-0.5 tabular-nums">
+              {lang === 'bn'
+                ? `ক্যাশ অন ডেলিভারি (৳${dhakaFee} অগ্রিম), বিকাশ, নগদ ও বাংলা কিউআর`
+                : `Cash on Delivery (৳${dhakaFee} advance), bKash, Nagad & Bangla QR`}
+            </p>
           </div>
           <div>
             <p className="font-medium text-[#141413]">{t.promiseExchangeTitle}</p>
-            <p className="text-xs text-[#66635D] mt-0.5">{t.promiseExchangeDesc}</p>
+            <p className="text-xs text-[#66635D] mt-0.5 line-clamp-2">{returnPolicy || t.promiseExchangeDesc}</p>
           </div>
         </div>
       </section>
@@ -230,7 +328,7 @@ export function HomeView({
           <div className="lg:col-span-6 aspect-[4/3] lg:aspect-auto bg-[#F4F2EE] border border-[#E6E3DD] overflow-hidden">
             <SafeImage
               src="/src/assets/images/prod_dhakai_jamdani_1797680672588.jpg"
-              alt="Rupkotha Fashion House craftsmanship"
+              alt="Rupkotha craftsmanship"
               className="w-full h-full object-cover"
             />
           </div>

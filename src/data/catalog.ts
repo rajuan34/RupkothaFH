@@ -206,9 +206,9 @@ export const INITIAL_SETTINGS: WebsiteSettings = {
     'হাতে বোনা ঢাকাই জামদানি শাড়ি, এমব্রয়ডারি থ্রি-পিস এবং শিশুদের নরম সুতির পোশাক—সরাসরি আপনার দোরগোড়ায়।',
   heroImage: HERO_CAMPAIGN_IMAGE,
   aboutUs:
-    'Based at Ma Lokkhi Super Market, Trishal, Mymensingh, Rupkotha Fashion House brings together traditional Bangladeshi weaving with calm, contemporary tailoring for women and little ones.',
+    'Based at Ma Lokkhi Super Market, Trishal, Mymensingh, Rupkotha brings together traditional Bangladeshi weaving with calm, contemporary tailoring for women and little ones.',
   aboutUsBn:
-    'মা লক্ষ্মী সুপার মার্কেট, ত্রিশাল, ময়মনসিংহে অবস্থিত রূপকথা ফ্যাশন হাউজ ঐতিহ্যবাহী বাংলাদেশী তাঁত ও সূক্ষ্ম কারুকাজের সাথে আধুনিক নকশার মেলবন্ধনে তৈরি করে নারী ও শিশুদের পোশাক।',
+    'মা লক্ষ্মী সুপার মার্কেট, ত্রিশাল, ময়মনসিংহে অবস্থিত রূপকথা ঐতিহ্যবাহী বাংলাদেশী তাঁত ও সূক্ষ্ম কারুকাজের সাথে আধুনিক নকশার মেলবন্ধনে তৈরি করে নারী ও শিশুদের পোশাক।',
   returnPolicy:
     'Unworn garments with original tags may be exchanged or returned within 7 days of delivery anywhere in Bangladesh.',
   returnPolicyBn:

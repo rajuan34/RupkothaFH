@@ -1,32 +1,83 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { FileText, LogOut, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import {
-  ALL_ORDER_STATUSES,
+  ArrowRightLeft,
+  BarChart3,
+  FileText,
+  FolderTree,
+  Image as ImageIcon,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  MessageSquare,
+  Package,
+  RefreshCw,
+  Search,
+  Settings,
+  ShieldCheck,
+  ShoppingBag,
+  ShoppingCart,
+  Store,
+  Tag,
+  Truck,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  AbandonedCheckout,
+  AbandonedStatus,
+  AdminPermission,
   AuthUser,
-  BABY_SUBCATEGORIES,
+  Banner,
   Coupon,
+  CourierProvider,
+  CourierShipment,
+  ExpenseEntry,
+  IncomeEntry,
+  IntegrationStatus,
+  InventoryMovement,
   Language,
+  ManagedCategory,
   Order,
   OrderStatus,
   OrderTracking,
-  PaymentStatus,
   Product,
+  SearchLogEntry,
+  StaffRole,
+  StaffUserPublic,
+  TrashedOrder,
+  UrlRedirect,
   WebsiteSettings,
-  WOMEN_SUBCATEGORIES,
 } from '../types';
-import { getStatusLabel, getSubcategoryLabel, TranslationSet } from '../utils/translations';
-import { formatBDT, sanitizeUrl } from '../utils/validation';
+import { TranslationSet } from '../utils/translations';
 import {
   couponToRow,
   isAdminUser,
   productToRow,
+  rowToCoupon,
+  rowToProduct,
+  rowToSettings,
   settingsToRow,
   supabase,
   trackingToRow,
 } from '../lib/supabase';
-import { INITIAL_COUPONS, INITIAL_PRODUCTS, INITIAL_SETTINGS } from '../data/catalog';
-import { SafeImage } from './SafeImage';
 import { AdminLoginView, AdminSession } from './AdminLoginView';
+import { AdminOverviewTab } from './admin/AdminOverviewTab';
+import { AdminOrdersTab } from './admin/AdminOrdersTab';
+import { AdminProductsTab } from './admin/AdminProductsTab';
+import { AdminAbandonedTab } from './admin/AdminAbandonedTab';
+import { AdminCustomersTab } from './admin/AdminCustomersTab';
+import { AdminCategoriesTab } from './admin/AdminCategoriesTab';
+import { AdminBannersTab } from './admin/AdminBannersTab';
+import { AdminCouponsTab } from './admin/AdminCouponsTab';
+import { AdminFinanceTab } from './admin/AdminFinanceTab';
+import { AdminCouriersTab } from './admin/AdminCouriersTab';
+import { AdminSearchAnalyticsTab } from './admin/AdminSearchAnalyticsTab';
+import { AdminCmsTab } from './admin/AdminCmsTab';
+import { AdminRedirectsTab } from './admin/AdminRedirectsTab';
+import { AdminStaffTab } from './admin/AdminStaffTab';
+import { AdminSettingsTab } from './admin/AdminSettingsTab';
+import { AdminReviewsTab } from './admin/AdminReviewsTab';
+import { ShippingLabelModal } from './ShippingLabelModal';
 
 interface AdminDashboardProps {
   user: AuthUser | null;
@@ -52,9 +103,72 @@ interface AdminDashboardProps {
   onViewInvoice: (order: Order) => void;
   onNotify: (type: 'success' | 'error' | 'info', text: string) => void;
   onBackToStore: () => void;
+  onStorefrontMetaChanged?: () => void;
 }
 
-type AdminTab = 'overview' | 'products' | 'orders' | 'coupons' | 'settings';
+type AdminTab =
+  | 'overview'
+  | 'orders'
+  | 'abandoned'
+  | 'customers'
+  | 'products'
+  | 'categories'
+  | 'banners'
+  | 'reviews'
+  | 'coupons'
+  | 'couriers'
+  | 'finance'
+  | 'search'
+  | 'cms'
+  | 'redirects'
+  | 'staff'
+  | 'settings';
+
+interface StoreSnapshotResponse {
+  products?: Product[];
+  orders?: Order[];
+  trashedOrders?: TrashedOrder[];
+  coupons?: Coupon[];
+  settings?: Partial<WebsiteSettings> | null;
+  categories?: ManagedCategory[];
+  banners?: Banner[];
+  abandonedCheckouts?: AbandonedCheckout[];
+  expenses?: ExpenseEntry[];
+  incomeEntries?: IncomeEntry[];
+  searchLogs?: SearchLogEntry[];
+  redirects?: UrlRedirect[];
+  shipments?: CourierShipment[];
+  inventoryMovements?: InventoryMovement[];
+  staffUsers?: StaffUserPublic[];
+  integrationStatus?: IntegrationStatus | null;
+}
+
+interface NavItem {
+  id: AdminTab;
+  label: string;
+  group: string;
+  permission: AdminPermission;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+const NAV_ITEMS: NavItem[] = [
+  { id: 'overview', label: 'Dashboard', group: 'Main', permission: 'dashboard.view', icon: LayoutDashboard },
+  { id: 'orders', label: 'Orders', group: 'Sales', permission: 'orders.manage', icon: ShoppingBag },
+  { id: 'abandoned', label: 'Abandoned', group: 'Sales', permission: 'abandoned.manage', icon: ShoppingCart },
+  { id: 'customers', label: 'Customers', group: 'Sales', permission: 'customers.view', icon: Users },
+  { id: 'couriers', label: 'Couriers', group: 'Sales', permission: 'couriers.manage', icon: Truck },
+  { id: 'products', label: 'Products & Stock', group: 'Catalog', permission: 'products.manage', icon: Package },
+  { id: 'categories', label: 'Categories', group: 'Catalog', permission: 'categories.manage', icon: FolderTree },
+  { id: 'banners', label: 'Banners', group: 'Catalog', permission: 'banners.manage', icon: ImageIcon },
+  { id: 'reviews', label: 'Reviews', group: 'Catalog', permission: 'products.manage', icon: MessageSquare },
+  { id: 'coupons', label: 'Coupons', group: 'Catalog', permission: 'coupons.manage', icon: Tag },
+  { id: 'finance', label: 'Profit & Loss', group: 'Growth', permission: 'finance.view', icon: BarChart3 },
+  { id: 'search', label: 'Search Insights', group: 'Growth', permission: 'analytics.view', icon: Search },
+  { id: 'cms', label: 'Website CMS', group: 'Store', permission: 'cms.manage', icon: FileText },
+  { id: 'redirects', label: 'URL Redirects', group: 'Store', permission: 'redirects.manage', icon: ArrowRightLeft },
+  { id: 'staff', label: 'Staff & Roles', group: 'System', permission: 'staff.manage', icon: ShieldCheck },
+  { id: 'settings', label: 'Settings', group: 'System', permission: 'settings.manage', icon: Settings },
+];
 
 export function AdminDashboard({
   user,
@@ -77,192 +191,164 @@ export function AdminDashboard({
   onViewInvoice,
   onNotify,
   onBackToStore,
+  onStorefrontMetaChanged,
 }: AdminDashboardProps) {
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
-  const [syncing, setSyncing] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [refreshingData, setRefreshingData] = useState(false);
-  const [stockModified, setStockModified] = useState(false);
+  const [syncing, setSyncing] = useState(false);
 
-  // Product form state
-  const [editingProductId, setEditingProductId] = useState<string | null>(null);
-  const [prodForm, setProdForm] = useState({
-    name: '',
-    nameBn: '',
-    description: '',
-    category: 'women' as 'women' | 'baby',
-    subcategory: 'Three-Piece Collections',
-    regularPrice: '',
-    discountPrice: '',
-    sku: '',
-    colorsText: 'Ivory, Crimson',
-    sizesText: 'S, M, L, XL',
-    defaultStock: '10',
-    fabric: 'Pure Cotton',
-    material: 'Cotton',
-    careInstructions: 'Dry clean or gentle hand wash.',
-    imageUrl: '',
-    published: true,
-    isFeatured: true,
-  });
+  // Extended management collections
+  const [categories, setCategories] = useState<ManagedCategory[]>([]);
+  const [banners, setBanners] = useState<Banner[]>([]);
+  const [trashedOrders, setTrashedOrders] = useState<TrashedOrder[]>([]);
+  const [abandonedCheckouts, setAbandonedCheckouts] = useState<AbandonedCheckout[]>([]);
+  const [expenses, setExpenses] = useState<ExpenseEntry[]>([]);
+  const [incomeEntries, setIncomeEntries] = useState<IncomeEntry[]>([]);
+  const [searchLogs, setSearchLogs] = useState<SearchLogEntry[]>([]);
+  const [redirects, setRedirects] = useState<UrlRedirect[]>([]);
+  const [shipments, setShipments] = useState<CourierShipment[]>([]);
+  const [inventoryMovements, setInventoryMovements] = useState<InventoryMovement[]>([]);
+  const [staffUsers, setStaffUsers] = useState<StaffUserPublic[]>([]);
+  const [integrationStatus, setIntegrationStatus] = useState<IntegrationStatus | null>(null);
 
-  // Order filter state
-  const [orderSearch, setOrderSearch] = useState('');
-  const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | OrderStatus>('all');
-  const [courierDrafts, setCourierDrafts] = useState<Record<string, { courier: string; trackingNumber: string }>>({});
+  // Cross-tab modals / jumps
+  const [labelOrder, setLabelOrder] = useState<Order | null>(null);
+  const [externalOrder, setExternalOrder] = useState<Order | null>(null);
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    body: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
 
-  // Coupon form state
-  const [couponForm, setCouponForm] = useState({
-    code: '',
-    discountType: 'percentage' as 'percentage' | 'fixed',
-    discountValue: '',
-    minOrderValue: '0',
-    expiryDate: '2027-12-31',
-    usageLimit: '100',
-  });
+  const isCloudAdmin = Boolean(user && isAdminUser(user));
 
-  // Settings draft state
-  const [settingsDraft, setSettingsDraft] = useState<WebsiteSettings>(settings);
-
-  const [serverSyncActive, setServerSyncActive] = useState(false);
-
-  useEffect(() => {
-    setSettingsDraft(settings);
-  }, [settings]);
-
-  const isCloudAdmin = isAdminUser(user);
-  const cloudSyncReady = serverSyncActive || isCloudAdmin;
-
-  const buildAdminHeaders = useCallback(
-    (includeJsonContentType = false): HeadersInit => ({
-      Accept: 'application/json',
-      'X-Requested-With': 'XMLHttpRequest',
-      ...(includeJsonContentType ? { 'Content-Type': 'application/json' } : {}),
-      ...(adminSession?.token ? { Authorization: `Bearer ${adminSession.token}` } : {}),
-    }),
-    [adminSession?.token]
+  const hasPermission = useCallback(
+    (perm: AdminPermission): boolean => {
+      if (!adminSession) return false;
+      const role = adminSession.role || 'super_admin';
+      if (role === 'super_admin') return true;
+      const perms = adminSession.permissions || [];
+      return perms.includes(perm);
+    },
+    [adminSession]
   );
 
-  const loadAdminSnapshot = useCallback(
-    async (showFeedback = false) => {
-      if (!adminSession) {
-        setServerSyncActive(false);
-        return;
+  const visibleNav = useMemo(
+    () => NAV_ITEMS.filter((item) => hasPermission(item.permission)),
+    [hasPermission]
+  );
+
+  useEffect(() => {
+    if (adminSession && visibleNav.length > 0 && !visibleNav.some((n) => n.id === activeTab)) {
+      setActiveTab(visibleNav[0].id);
+    }
+  }, [adminSession, visibleNav, activeTab]);
+
+  const buildAdminHeaders = useCallback(
+    (withJson = false): HeadersInit => {
+      const headers: Record<string, string> = {};
+      if (withJson) headers['Content-Type'] = 'application/json';
+      if (adminSession?.token) headers.Authorization = `Bearer ${adminSession.token}`;
+      return headers;
+    },
+    [adminSession]
+  );
+
+  const applySnapshot = useCallback(
+    (data: StoreSnapshotResponse) => {
+      if (Array.isArray(data.products)) {
+        setProducts(data.products);
+        onPersistLocal('products', data.products);
       }
-      if (showFeedback) setRefreshingData(true);
+      if (Array.isArray(data.orders)) setOrders(data.orders);
+      if (Array.isArray(data.trashedOrders)) setTrashedOrders(data.trashedOrders);
+      if (Array.isArray(data.coupons)) {
+        setCoupons(data.coupons);
+        onPersistLocal('coupons', data.coupons);
+      }
+      if (data.settings) {
+        setSettings((prev) => {
+          const next = { ...prev, ...data.settings };
+          onPersistLocal('settings', next);
+          return next;
+        });
+      }
+      if (Array.isArray(data.categories)) setCategories(data.categories);
+      if (Array.isArray(data.banners)) setBanners(data.banners);
+      if (Array.isArray(data.abandonedCheckouts)) setAbandonedCheckouts(data.abandonedCheckouts);
+      if (Array.isArray(data.expenses)) setExpenses(data.expenses);
+      if (Array.isArray(data.incomeEntries)) setIncomeEntries(data.incomeEntries);
+      if (Array.isArray(data.searchLogs)) setSearchLogs(data.searchLogs);
+      if (Array.isArray(data.redirects)) setRedirects(data.redirects);
+      if (Array.isArray(data.shipments)) setShipments(data.shipments);
+      if (Array.isArray(data.inventoryMovements)) setInventoryMovements(data.inventoryMovements);
+      if (Array.isArray(data.staffUsers)) setStaffUsers(data.staffUsers);
+      if (data.integrationStatus) setIntegrationStatus(data.integrationStatus);
+    },
+    [setProducts, setOrders, setCoupons, setSettings, onPersistLocal]
+  );
+
+  const loadSnapshot = useCallback(
+    async (silent = false) => {
+      if (!adminSession) return;
+      if (!silent) setRefreshingData(true);
       try {
         const res = await fetch('/api/admin/store', {
           method: 'GET',
           credentials: 'same-origin',
           headers: buildAdminHeaders(false),
-          cache: 'no-store',
         });
         if (res.status === 401) {
           onSessionExpired();
           return;
         }
-        if (!res.ok) return;
-        const data = (await res.json()) as {
-          configured?: boolean;
-          products?: Product[] | null;
-          coupons?: Coupon[] | null;
-          orders?: Order[] | null;
-          settings?: Partial<WebsiteSettings> | null;
-        };
-        setServerSyncActive(Boolean(data.configured));
-        if (Array.isArray(data.products) && data.products.length > 0) {
-          setProducts(data.products);
-        }
-        if (Array.isArray(data.coupons) && data.coupons.length > 0) {
-          setCoupons(data.coupons);
-        }
-        if (Array.isArray(data.orders)) {
-          setOrders(data.orders);
-        }
-        if (data.settings) {
-          setSettings((prev) => ({ ...prev, ...data.settings }));
-        }
-        if (showFeedback) {
-          onNotify('info', lang === 'bn' ? 'ডেটা রিফ্রেশ হয়েছে।' : 'Store data refreshed.');
+        if (res.ok) {
+          const data = (await res.json()) as StoreSnapshotResponse;
+          applySnapshot(data);
+        } else if (!silent) {
+          const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+          onNotify('error', errBody.error || 'Could not load dashboard data.');
         }
       } catch {
-        // Gracefully preserve local admin view when server DB is not configured yet
+        if (!silent) onNotify('error', 'Network error while refreshing dashboard.');
       } finally {
-        if (showFeedback) setRefreshingData(false);
+        if (!silent) setRefreshingData(false);
       }
     },
-    [
-      adminSession,
-      buildAdminHeaders,
-      lang,
-      onNotify,
-      onSessionExpired,
-      setCoupons,
-      setOrders,
-      setProducts,
-      setSettings,
-    ]
+    [adminSession, buildAdminHeaders, applySnapshot, onSessionExpired, onNotify]
   );
 
   useEffect(() => {
-    if (!adminSession) {
-      setServerSyncActive(false);
-      return;
+    if (adminSession) {
+      void loadSnapshot(true);
     }
-    loadAdminSnapshot(false);
-  }, [adminSession, loadAdminSnapshot]);
+  }, [adminSession, loadSnapshot]);
 
-  const postAdminSync = async (payload: Record<string, unknown>): Promise<boolean> => {
-    if (!adminSession) return false;
-    const res = await fetch('/api/admin/store', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: buildAdminHeaders(true),
-      body: JSON.stringify(payload),
-    });
-    if (res.status === 401) {
-      onSessionExpired();
-      throw new Error('Admin session expired. Please sign in again.');
-    }
-    if (!res.ok) {
-      const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(errBody.error || `Sync failed (${res.status})`);
-    }
-    const data = (await res.json()) as { synced?: boolean };
-    return Boolean(data?.synced);
-  };
-
-  const totalRevenue = useMemo(
-    () =>
-      orders
-        .filter((o) => o.orderStatus !== 'Cancelled' && o.orderStatus !== 'Returned')
-        .reduce((sum, o) => sum + o.total, 0),
-    [orders]
-  );
-
-  const lowStockCount = useMemo(() => {
-    let count = 0;
-    products.forEach((p) => {
-      Object.values(p.variantStock || {}).forEach((qty) => {
-        if (typeof qty === 'number' && qty <= 4) count += 1;
+  const postAdminSyncRaw = useCallback(
+    async (payload: Record<string, unknown>): Promise<Record<string, unknown>> => {
+      if (!adminSession) return { synced: false };
+      const res = await fetch('/api/admin/store', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: buildAdminHeaders(true),
+        body: JSON.stringify(payload),
       });
-    });
-    return count;
-  }, [products]);
-
-  const filteredOrders = useMemo(() => {
-    const q = orderSearch.trim().toLowerCase();
-    return orders.filter((o) => {
-      if (orderStatusFilter !== 'all' && o.orderStatus !== orderStatusFilter) return false;
-      if (q) {
-        return (
-          o.id.toLowerCase().includes(q) ||
-          o.customerName.toLowerCase().includes(q) ||
-          o.phone.toLowerCase().includes(q)
-        );
+      if (res.status === 401) {
+        onSessionExpired();
+        throw new Error('Admin session expired. Please sign in again.');
       }
-      return true;
-    });
-  }, [orders, orderSearch, orderStatusFilter]);
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!res.ok) {
+        const missing = Array.isArray(data.missingVars) && data.missingVars.length > 0
+          ? ` (Missing env: ${(data.missingVars as string[]).join(', ')})`
+          : '';
+        throw new Error(String(data.error || `Request failed (${res.status})`) + missing);
+      }
+      return data;
+    },
+    [adminSession, buildAdminHeaders, onSessionExpired]
+  );
 
   // Wait for cookie session check before showing login gate
   if (adminAuthChecking) {
@@ -273,7 +359,6 @@ export function AdminDashboard({
     );
   }
 
-  // WordPress-style Username & Password Auth Gate
   if (!adminSession) {
     return (
       <AdminLoginView
@@ -284,1264 +369,995 @@ export function AdminDashboard({
     );
   }
 
-  const resetProdForm = () => {
-    setEditingProductId(null);
-    setStockModified(false);
-    setProdForm({
-      name: '',
-      nameBn: '',
-      description: '',
-      category: 'women',
-      subcategory: 'Three-Piece Collections',
-      regularPrice: '',
-      discountPrice: '',
-      sku: '',
-      colorsText: 'Ivory, Crimson',
-      sizesText: 'S, M, L, XL',
-      defaultStock: '10',
-      fabric: 'Pure Cotton',
-      material: 'Cotton',
-      careInstructions: 'Dry clean or gentle hand wash.',
-      imageUrl: '',
-      published: true,
-      isFeatured: true,
-    });
-  };
-
-  const handleSeedCatalog = async () => {
+  // Non-destructive Sync Default Catalog (preserves admin edits & deletions)
+  const handleSyncDefaultCatalog = async () => {
     setSyncing(true);
     try {
-      let synced = await postAdminSync({
-        action: 'seed',
-        products: INITIAL_PRODUCTS,
-        coupons: INITIAL_COUPONS,
-        settings: INITIAL_SETTINGS,
-      });
-      if (!synced && isCloudAdmin && supabase) {
-        await supabase.from('products').upsert(INITIAL_PRODUCTS.map(productToRow), { onConflict: 'id' });
-        await supabase.from('coupons').upsert(INITIAL_COUPONS.map(couponToRow), { onConflict: 'id' });
-        await supabase.from('settings').upsert(settingsToRow(INITIAL_SETTINGS), { onConflict: 'id' });
+      let synced = false;
+      let nextProducts = products;
+      let nextCoupons = coupons;
+      let nextSettings = settings;
+
+      const serverResult = (await postAdminSyncRaw({
+        action: 'sync_catalog',
+        products,
+        coupons,
+        settings,
+      })) as {
+        synced?: boolean;
+        products?: Product[] | null;
+        coupons?: Coupon[] | null;
+        settings?: Partial<WebsiteSettings> | null;
+      };
+
+      if (serverResult.synced) {
+        synced = true;
+        if (Array.isArray(serverResult.products)) nextProducts = serverResult.products;
+        if (Array.isArray(serverResult.coupons)) nextCoupons = serverResult.coupons;
+        if (serverResult.settings) nextSettings = { ...settings, ...serverResult.settings };
+      } else if (isCloudAdmin && supabase) {
+        if (products.length > 0) {
+          const { error } = await supabase
+            .from('products')
+            .upsert(products.map(productToRow), { onConflict: 'id' });
+          if (error) throw new Error(error.message);
+        }
+        const keepProdIds = new Set(products.map((p) => p.id));
+        const { data: existingProds } = await supabase.from('products').select('id');
+        if (Array.isArray(existingProds)) {
+          const removedIds = existingProds
+            .map((r) => String((r as Record<string, unknown>).id))
+            .filter((id) => !keepProdIds.has(id));
+          if (removedIds.length > 0) {
+            await supabase.from('products').delete().in('id', removedIds);
+          }
+        }
+        if (coupons.length > 0) {
+          await supabase.from('coupons').upsert(coupons.map(couponToRow), { onConflict: 'id' });
+        }
+        const keepCoupIds = new Set(coupons.map((c) => c.id));
+        const { data: existingCoups } = await supabase.from('coupons').select('id');
+        if (Array.isArray(existingCoups)) {
+          const removedCoupIds = existingCoups
+            .map((r) => String((r as Record<string, unknown>).id))
+            .filter((id) => !keepCoupIds.has(id));
+          if (removedCoupIds.length > 0) {
+            await supabase.from('coupons').delete().in('id', removedCoupIds);
+          }
+        }
+        await supabase.from('settings').upsert(settingsToRow(settings), { onConflict: 'id' });
+        const [freshProds, freshCoups, freshSet] = await Promise.all([
+          supabase.from('products').select('*').order('created_at', { ascending: false }).limit(200),
+          supabase.from('coupons').select('*').limit(100),
+          supabase.from('settings').select('*').eq('id', 'main').maybeSingle(),
+        ]);
+        if (!freshProds.error && Array.isArray(freshProds.data)) {
+          nextProducts = freshProds.data.map((r) => rowToProduct(r as Record<string, unknown>));
+        }
+        if (!freshCoups.error && Array.isArray(freshCoups.data)) {
+          nextCoupons = freshCoups.data.map((r) => rowToCoupon(r as Record<string, unknown>));
+        }
+        if (!freshSet.error && freshSet.data) {
+          nextSettings = { ...settings, ...rowToSettings(freshSet.data as Record<string, unknown>) };
+        }
         synced = true;
       }
-      setProducts(INITIAL_PRODUCTS);
-      setCoupons(INITIAL_COUPONS);
-      setSettings(INITIAL_SETTINGS);
-      setSettingsDraft(INITIAL_SETTINGS);
-      onPersistLocal('products', INITIAL_PRODUCTS);
-      onPersistLocal('coupons', INITIAL_COUPONS);
-      onPersistLocal('settings', INITIAL_SETTINGS);
-      onNotify(
-        'success',
-        synced
-          ? 'Default catalog, coupons, and settings synced to Supabase.'
-          : 'Default catalog, coupons, and settings restored locally.'
-      );
-    } catch (error) {
-      onNotify('error', error instanceof Error ? error.message : 'Sync failed.');
+
+      if (synced) {
+        setProducts(nextProducts);
+        setCoupons(nextCoupons);
+        setSettings(nextSettings);
+        onPersistLocal('products', nextProducts);
+        onPersistLocal('coupons', nextCoupons);
+        onPersistLocal('settings', nextSettings);
+        onNotify('success', 'Catalog synced to database while preserving all your edits & deletions.');
+      } else {
+        onNotify('error', 'Database sync is not configured.');
+      }
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Sync failed.');
     } finally {
       setSyncing(false);
     }
   };
 
-  const handleSaveProduct = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const regularPrice = Number(prodForm.regularPrice);
-    const discountPrice = prodForm.discountPrice ? Number(prodForm.discountPrice) : undefined;
-    if (!prodForm.name.trim() || !Number.isFinite(regularPrice) || regularPrice <= 0) {
-      onNotify('error', 'Enter a valid product name and regular price.');
-      return;
-    }
-
-    const colors = prodForm.colorsText
-      .split(',')
-      .map((c) => c.trim())
-      .filter(Boolean);
-    const sizes = prodForm.sizesText
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const qty = Math.max(0, Math.round(Number(prodForm.defaultStock) || 0));
-
-    const existingProduct = editingProductId
-      ? products.find((p) => p.id === editingProductId)
-      : undefined;
-
-    const variantStock: Record<string, number> = {};
-    (colors.length ? colors : ['Standard']).forEach((color) => {
-      (sizes.length ? sizes : ['Free Size']).forEach((size) => {
-        const key = `${color}-${size}`;
-        variantStock[key] =
-          editingProductId && !stockModified
-            ? existingProduct?.variantStock?.[key] ?? qty
-            : qty;
+  // Action handlers
+  const handleSaveProduct = async (product: Product, isNew: boolean) => {
+    try {
+      await postAdminSyncRaw({ action: 'upsert_product', product });
+      setProducts((prev) => {
+        const next = isNew
+          ? [product, ...prev]
+          : prev.map((p) => (p.id === product.id ? product : p));
+        onPersistLocal('products', next);
+        return next;
       });
-    });
-
-    const parsedImages = prodForm.imageUrl
-      .split(',')
-      .map((u) => sanitizeUrl(u))
-      .filter(Boolean);
-    const id = editingProductId || `prod-${Date.now()}`;
-    const payload: Product = {
-      id,
-      name: prodForm.name.trim().slice(0, 200),
-      ...(prodForm.nameBn.trim() ? { nameBn: prodForm.nameBn.trim().slice(0, 200) } : {}),
-      description:
-        prodForm.description.trim().slice(0, 3000) ||
-        'Tailored garment from Rupkotha Fashion House.',
-      category: prodForm.category,
-      subcategory: prodForm.subcategory,
-      regularPrice,
-      ...(typeof discountPrice === 'number' && discountPrice > 0 && discountPrice < regularPrice
-        ? { discountPrice }
-        : {}),
-      sku:
-        prodForm.sku.trim().slice(0, 50) ||
-        `RK-${Math.floor(1000 + Math.random() * 9000)}`,
-      colors: colors.length ? colors : ['Standard'],
-      sizes: sizes.length ? sizes : ['Free Size'],
-      variantStock,
-      fabric: prodForm.fabric.trim().slice(0, 150),
-      material: prodForm.material.trim().slice(0, 150),
-      careInstructions: prodForm.careInstructions.trim().slice(0, 500),
-      images: parsedImages.length > 0 ? parsedImages : existingProduct?.images || [],
-      isFeatured: prodForm.isFeatured,
-      isNewArrival: existingProduct?.isNewArrival ?? true,
-      isBestSeller: existingProduct?.isBestSeller ?? false,
-      published: prodForm.published,
-      createdAt: existingProduct?.createdAt || new Date().toISOString(),
-    };
-
-    const nextProducts = editingProductId
-      ? products.map((p) => (p.id === id ? payload : p))
-      : [payload, ...products];
-
-    try {
-      let synced = await postAdminSync({ action: 'upsert_product', product: payload });
-      if (!synced && isCloudAdmin && supabase) {
-        const { error } = await supabase
-          .from('products')
-          .upsert(productToRow(payload), { onConflict: 'id' });
-        if (error) throw new Error(error.message);
-        synced = true;
-      }
-      setProducts(nextProducts);
-      onPersistLocal('products', nextProducts);
-      resetProdForm();
-      onNotify(
-        synced ? 'success' : 'info',
-        synced
-          ? editingProductId
-            ? 'Product updated and synced to Supabase.'
-            : 'Product added and synced to Supabase.'
-          : editingProductId
-          ? 'Product updated locally.'
-          : 'Product added locally.'
-      );
-    } catch (error) {
-      setProducts(nextProducts);
-      onPersistLocal('products', nextProducts);
-      resetProdForm();
-      onNotify(
-        'info',
-        error instanceof Error
-          ? `Saved locally. Cloud sync skipped: ${error.message}`
-          : 'Saved locally.'
-      );
+      onNotify('success', isNew ? 'Product created.' : 'Product updated.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to save product.');
+      throw err;
     }
   };
 
-  const handleEditProduct = (product: Product) => {
-    const firstStock = Object.values(product.variantStock || {})[0];
-    setEditingProductId(product.id);
-    setStockModified(false);
-    setProdForm({
-      name: product.name,
-      nameBn: product.nameBn || '',
-      description: product.description,
-      category: product.category,
-      subcategory: product.subcategory,
-      regularPrice: String(product.regularPrice),
-      discountPrice: product.discountPrice ? String(product.discountPrice) : '',
-      sku: product.sku,
-      colorsText: product.colors.join(', '),
-      sizesText: product.sizes.join(', '),
-      defaultStock: String(typeof firstStock === 'number' ? firstStock : 10),
-      fabric: product.fabric,
-      material: product.material,
-      careInstructions: product.careInstructions,
-      imageUrl: product.images.join(', '),
-      published: product.published,
-      isFeatured: Boolean(product.isFeatured),
+  const handleDeleteProduct = (product: Product) => {
+    setConfirmState({
+      title: 'Delete Product',
+      body: `Remove "${product.name}" permanently from the catalog?`,
+      onConfirm: async () => {
+        await postAdminSyncRaw({ action: 'delete_product', id: product.id });
+        setProducts((prev) => {
+          const next = prev.filter((p) => p.id !== product.id);
+          onPersistLocal('products', next);
+          return next;
+        });
+        onNotify('success', 'Product deleted.');
+      },
     });
-    setActiveTab('products');
   };
 
-  const handleTogglePublished = async (product: Product) => {
-    const updated: Product = { ...product, published: !product.published };
-    const nextProducts = products.map((p) => (p.id === product.id ? updated : p));
+  const handleAdjustStock = async (
+    productId: string,
+    variantKey: string,
+    delta: number,
+    reason: string
+  ) => {
     try {
-      let synced = await postAdminSync({ action: 'upsert_product', product: updated });
-      if (!synced && isCloudAdmin && supabase) {
-        const { error } = await supabase
-          .from('products')
-          .upsert(productToRow(updated), { onConflict: 'id' });
-        if (error) throw new Error(error.message);
-        synced = true;
-      }
-      setProducts(nextProducts);
-      onPersistLocal('products', nextProducts);
-      onNotify(
-        'info',
-        synced
-          ? updated.published
-            ? 'Product published.'
-            : 'Product moved to draft.'
-          : updated.published
-          ? 'Product published locally.'
-          : 'Product moved to draft locally.'
-      );
-    } catch {
-      setProducts(nextProducts);
-      onPersistLocal('products', nextProducts);
-      onNotify('info', updated.published ? 'Product published locally.' : 'Product moved to draft locally.');
-    }
-  };
-
-  const handleDeleteProduct = async (productId: string) => {
-    const nextProducts = products.filter((p) => p.id !== productId);
-    try {
-      let synced = await postAdminSync({ action: 'delete_product', id: productId });
-      if (!synced && isCloudAdmin && supabase) {
-        const { error } = await supabase.from('products').delete().eq('id', productId);
-        if (error) throw new Error(error.message);
-        synced = true;
-      }
-      setProducts(nextProducts);
-      onPersistLocal('products', nextProducts);
-      onNotify('info', synced ? 'Product deleted.' : 'Product deleted locally.');
-    } catch {
-      setProducts(nextProducts);
-      onPersistLocal('products', nextProducts);
-      onNotify('info', 'Product deleted locally.');
+      await postAdminSyncRaw({ action: 'adjust_stock', productId, variantKey, delta, reason });
+      await loadSnapshot(true);
+      onNotify('success', `Stock adjusted (${delta > 0 ? `+${delta}` : delta}) for ${variantKey}.`);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to adjust stock.');
+      throw err;
     }
   };
 
   const handleUpdateOrder = async (
     order: Order,
-    updates: {
-      orderStatus?: OrderStatus;
-      paymentStatus?: PaymentStatus;
-      courier?: string;
-      trackingNumber?: string;
-    }
+    updates: Partial<
+      Pick<
+        Order,
+        | 'orderStatus'
+        | 'paymentStatus'
+        | 'courier'
+        | 'trackingNumber'
+        | 'internalNotes'
+        | 'customerName'
+        | 'phone'
+        | 'district'
+        | 'address'
+        | 'courierCost'
+        | 'refundAmount'
+        | 'discount'
+        | 'deliveryFee'
+        | 'total'
+      >
+    >
   ) => {
-    const nowIso = new Date().toISOString();
-    const nextOrderStatus = updates.orderStatus ?? order.orderStatus;
-    const nextPaymentStatus = updates.paymentStatus ?? order.paymentStatus;
-    const nextCourier = updates.courier !== undefined ? updates.courier.trim().slice(0, 80) : order.courier;
-    const nextTracking =
-      updates.trackingNumber !== undefined
-        ? updates.trackingNumber.trim().slice(0, 80)
-        : order.trackingNumber;
-
-    const history =
-      updates.orderStatus && updates.orderStatus !== order.orderStatus
-        ? [
-            ...order.statusHistory,
-            {
-              status: updates.orderStatus,
-              timestamp: nowIso,
-              note: nextCourier
-                ? `Updated via admin (${nextCourier}${nextTracking ? ` · ${nextTracking}` : ''}).`
-                : 'Updated by store administrator.',
-            },
-          ]
-        : order.statusHistory;
-
-    const updatedOrder: Order = {
-      ...order,
-      orderStatus: nextOrderStatus,
-      paymentStatus: nextPaymentStatus,
-      ...(nextCourier ? { courier: nextCourier } : {}),
-      ...(nextTracking ? { trackingNumber: nextTracking } : {}),
-      statusHistory: history,
-    };
-
-    const updatedTracking: OrderTracking = {
-      id: order.id,
-      orderStatus: nextOrderStatus,
-      paymentStatus: nextPaymentStatus,
-      ...(nextCourier ? { courier: nextCourier } : {}),
-      ...(nextTracking ? { trackingNumber: nextTracking } : {}),
-      itemCount: order.items.reduce((s, i) => s + i.quantity, 0),
-      total: order.total,
-      updatedAt: nowIso,
-      statusHistory: history,
-    };
-
     try {
-      let synced = await postAdminSync({
-        action: 'update_order',
-        order: updatedOrder,
-        tracking: updatedTracking,
+      const nowIso = new Date().toISOString();
+      const nextStatus = updates.orderStatus ?? order.orderStatus;
+      const nextPayStatus = updates.paymentStatus ?? order.paymentStatus;
+      const changed =
+        nextStatus !== order.orderStatus ||
+        nextPayStatus !== order.paymentStatus ||
+        (updates.trackingNumber && updates.trackingNumber !== order.trackingNumber);
+      const historyEntry = changed
+        ? {
+            status: nextStatus,
+            timestamp: nowIso,
+            note: `Updated by ${adminSession.username} (Payment: ${nextPayStatus})`,
+            actor: adminSession.username,
+          }
+        : null;
+      const nextDiscount =
+        typeof updates.discount === 'number' ? Math.max(0, updates.discount) : order.discount;
+      const nextDeliveryFee =
+        typeof updates.deliveryFee === 'number' ? Math.max(0, updates.deliveryFee) : order.deliveryFee;
+      const nextTotal =
+        typeof updates.discount === 'number' || typeof updates.deliveryFee === 'number'
+          ? Math.max(0, order.subtotal - nextDiscount + nextDeliveryFee)
+          : order.total;
+      const nextDueOnDelivery =
+        order.paymentMethod === 'COD'
+          ? Math.max(0, nextTotal - Math.max(0, order.advancePaid || 0))
+          : order.dueOnDelivery;
+
+      const updatedOrder: Order = {
+        ...order,
+        ...updates,
+        discount: nextDiscount,
+        deliveryFee: nextDeliveryFee,
+        total: nextTotal,
+        dueOnDelivery: nextDueOnDelivery,
+        orderStatus: nextStatus,
+        paymentStatus: nextPayStatus,
+        updatedAt: nowIso,
+        statusHistory: historyEntry ? [...(order.statusHistory || []), historyEntry] : order.statusHistory,
+      };
+      const tracking: OrderTracking = {
+        id: updatedOrder.id,
+        orderStatus: updatedOrder.orderStatus,
+        paymentStatus: updatedOrder.paymentStatus,
+        courier: updatedOrder.courier,
+        trackingNumber: updatedOrder.trackingNumber,
+        itemCount: updatedOrder.items.reduce((s, i) => s + i.quantity, 0),
+        total: updatedOrder.total,
+        updatedAt: nowIso,
+        statusHistory: updatedOrder.statusHistory,
+      };
+
+      await postAdminSyncRaw({ action: 'update_order', order: updatedOrder, tracking });
+      if (isCloudAdmin && supabase) {
+        await supabase.from('order_tracking').upsert(trackingToRow(tracking), { onConflict: 'id' });
+      }
+      setOrders((prev) => prev.map((o) => (o.id === updatedOrder.id ? updatedOrder : o)));
+      if (nextStatus !== order.orderStatus && (nextStatus === 'Cancelled' || nextStatus === 'Returned')) {
+        await loadSnapshot(true);
+      }
+      onNotify('success', `Order ${updatedOrder.id} updated.`);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to update order.');
+      throw err;
+    }
+  };
+
+  const handleRequestCancelOrder = (order: Order) => {
+    setConfirmState({
+      title: `Cancel Order ${order.id}`,
+      body: `Mark order ${order.id} as Cancelled? Stock will be restored automatically if deducted.`,
+      onConfirm: async () => {
+        await handleUpdateOrder(order, { orderStatus: 'Cancelled' });
+      },
+    });
+  };
+
+  const handleBulkUpdateOrderStatus = async (ids: string[], status: OrderStatus) => {
+    try {
+      const res = await postAdminSyncRaw({
+        action: 'bulk_update_order_status',
+        ids,
+        orderStatus: status,
       });
-      if (!synced && isCloudAdmin && supabase) {
-        const { error: ordErr } = await supabase
-          .from('orders')
-          .update({
-            order_status: nextOrderStatus,
-            payment_status: nextPaymentStatus,
-            courier: nextCourier || null,
-            tracking_number: nextTracking || null,
-            status_history: history,
-          })
-          .eq('id', order.id);
-        if (ordErr) throw new Error(ordErr.message);
-        await supabase.from('order_tracking').upsert(trackingToRow(updatedTracking), { onConflict: 'id' });
-        synced = true;
-      }
-      setOrders((prev) => prev.map((o) => (o.id === order.id ? updatedOrder : o)));
-      onNotify(
-        synced ? 'success' : 'info',
-        synced ? `Order ${order.id} updated.` : `Order ${order.id} updated locally.`
-      );
-    } catch {
-      setOrders((prev) => prev.map((o) => (o.id === order.id ? updatedOrder : o)));
-      onNotify('info', `Order ${order.id} updated locally.`);
-    }
-  };
-
-  const handleCreateCoupon = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const code = couponForm.code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
-    const value = Number(couponForm.discountValue);
-    if (code.length < 2 || !Number.isFinite(value) || value <= 0) {
-      onNotify('error', 'Enter a valid coupon code and positive value.');
-      return;
-    }
-
-    const id = `coup-${code.toLowerCase()}`;
-    const newCoupon: Coupon = {
-      id,
-      code,
-      discountType: couponForm.discountType,
-      discountValue: value,
-      minOrderValue: Math.max(0, Number(couponForm.minOrderValue) || 0),
-      expiryDate: couponForm.expiryDate || '2027-12-31',
-      usageLimit: Math.max(1, Number(couponForm.usageLimit) || 100),
-      usedCount: 0,
-      active: true,
-    };
-
-    const nextCoupons = [newCoupon, ...coupons.filter((c) => c.id !== id)];
-    try {
-      let synced = await postAdminSync({ action: 'upsert_coupon', coupon: newCoupon });
-      if (!synced && isCloudAdmin && supabase) {
-        const { error } = await supabase
-          .from('coupons')
-          .upsert(couponToRow(newCoupon), { onConflict: 'id' });
-        if (error) throw new Error(error.message);
-        synced = true;
-      }
-      setCoupons(nextCoupons);
-      onPersistLocal('coupons', nextCoupons);
-      setCouponForm({
-        code: '',
-        discountType: 'percentage',
-        discountValue: '',
-        minOrderValue: '0',
-        expiryDate: '2027-12-31',
-        usageLimit: '100',
-      });
-      onNotify(
-        synced ? 'success' : 'info',
-        synced ? `Coupon ${code} created.` : `Coupon ${code} saved locally.`
-      );
-    } catch {
-      setCoupons(nextCoupons);
-      onPersistLocal('coupons', nextCoupons);
-      setCouponForm({
-        code: '',
-        discountType: 'percentage',
-        discountValue: '',
-        minOrderValue: '0',
-        expiryDate: '2027-12-31',
-        usageLimit: '100',
-      });
-      onNotify('info', `Coupon ${code} saved locally.`);
-    }
-  };
-
-  const handleToggleCoupon = async (coupon: Coupon) => {
-    const updated: Coupon = { ...coupon, active: !coupon.active };
-    const nextCoupons = coupons.map((c) => (c.id === coupon.id ? updated : c));
-    try {
-      let synced = await postAdminSync({ action: 'upsert_coupon', coupon: updated });
-      if (!synced && isCloudAdmin && supabase) {
-        const { error } = await supabase
-          .from('coupons')
-          .upsert(couponToRow(updated), { onConflict: 'id' });
-        if (error) throw new Error(error.message);
-        synced = true;
-      }
-      setCoupons(nextCoupons);
-      onPersistLocal('coupons', nextCoupons);
-      onNotify(
-        'info',
-        synced
-          ? `${coupon.code} ${updated.active ? 'activated' : 'paused'}.`
-          : `${coupon.code} ${updated.active ? 'activated' : 'paused'} locally.`
-      );
-    } catch {
-      setCoupons(nextCoupons);
-      onPersistLocal('coupons', nextCoupons);
-      onNotify('info', `${coupon.code} ${updated.active ? 'activated' : 'paused'} locally.`);
-    }
-  };
-
-  const handleDeleteCoupon = async (couponId: string) => {
-    const nextCoupons = coupons.filter((c) => c.id !== couponId);
-    try {
-      let synced = await postAdminSync({ action: 'delete_coupon', id: couponId });
-      if (!synced && isCloudAdmin && supabase) {
-        const { error } = await supabase.from('coupons').delete().eq('id', couponId);
-        if (error) throw new Error(error.message);
-        synced = true;
-      }
-      setCoupons(nextCoupons);
-      onPersistLocal('coupons', nextCoupons);
-      onNotify('info', synced ? 'Coupon removed.' : 'Coupon removed locally.');
-    } catch {
-      setCoupons(nextCoupons);
-      onPersistLocal('coupons', nextCoupons);
-      onNotify('info', 'Coupon removed locally.');
-    }
-  };
-
-  const handleSaveSettings = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      let synced = await postAdminSync({ action: 'save_settings', settings: settingsDraft });
-      if (!synced && isCloudAdmin && supabase) {
-        const { error } = await supabase
-          .from('settings')
-          .upsert(settingsToRow(settingsDraft), { onConflict: 'id' });
-        if (error) throw new Error(error.message);
-        synced = true;
-      }
-      setSettings(settingsDraft);
-      onPersistLocal('settings', settingsDraft);
+      await loadSnapshot(true);
       onNotify(
         'success',
-        synced
-          ? 'Storefront settings saved to Supabase.'
-          : 'Storefront settings saved locally.'
+        `Updated ${Number(res.updatedCount ?? ids.length)} order(s) to ${status}.`
       );
-    } catch {
-      setSettings(settingsDraft);
-      onPersistLocal('settings', settingsDraft);
-      onNotify('info', 'Storefront settings saved locally.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Bulk order update failed.');
+      throw err;
     }
   };
 
-  const tabs: { id: AdminTab; label: string }[] = [
-    { id: 'overview', label: t.tabOverview },
-    { id: 'products', label: t.tabProducts },
-    { id: 'orders', label: t.tabOrders },
-    { id: 'coupons', label: t.tabCoupons },
-    { id: 'settings', label: t.tabSettings },
-  ];
+  const handleTrashOrder = (order: Order) => {
+    setConfirmState({
+      title: `Move Order ${order.id} to Trash`,
+      body: `Move order ${order.id} (${order.customerName}) to Trash? Stock will be restored if deducted, and you can restore it later from Trash.`,
+      onConfirm: async () => {
+        try {
+          await postAdminSyncRaw({ action: 'trash_order', id: order.id });
+          await loadSnapshot(true);
+          onNotify('success', `Order ${order.id} moved to Trash.`);
+        } catch (err) {
+          onNotify('error', err instanceof Error ? err.message : 'Could not move order to Trash.');
+        }
+      },
+    });
+  };
 
-  const availableSubcategories =
-    prodForm.category === 'women' ? WOMEN_SUBCATEGORIES : BABY_SUBCATEGORIES;
+  const handleBulkTrashOrders = (ids: string[]) => {
+    setConfirmState({
+      title: `Move ${ids.length} Order(s) to Trash`,
+      body: `Move ${ids.length} selected order(s) to Trash? Stock will be restored where deducted, and you can restore them later.`,
+      onConfirm: async () => {
+        try {
+          const res = await postAdminSyncRaw({ action: 'bulk_trash_orders', ids });
+          await loadSnapshot(true);
+          onNotify('success', `Moved ${Number(res.trashedCount ?? ids.length)} order(s) to Trash.`);
+        } catch (err) {
+          onNotify('error', err instanceof Error ? err.message : 'Bulk move to Trash failed.');
+        }
+      },
+    });
+  };
+
+  const handleRestoreOrder = async (id: string) => {
+    try {
+      await postAdminSyncRaw({ action: 'restore_order', id });
+      await loadSnapshot(true);
+      onNotify('success', `Order ${id} restored to Active Orders.`);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Could not restore order.');
+      throw err;
+    }
+  };
+
+  const handleDeleteOrderPermanent = (order: Order) => {
+    setConfirmState({
+      title: `Delete Order ${order.id} Permanently`,
+      body: `Permanently delete order ${order.id} (${order.customerName}) without moving it to Trash? This cannot be undone.`,
+      onConfirm: async () => {
+        try {
+          await postAdminSyncRaw({ action: 'delete_order', id: order.id });
+          await loadSnapshot(true);
+          onNotify('success', `Order ${order.id} permanently deleted.`);
+        } catch (err) {
+          onNotify('error', err instanceof Error ? err.message : 'Could not delete order.');
+        }
+      },
+    });
+  };
+
+  const handleDeleteTrashedOrder = (id: string) => {
+    setConfirmState({
+      title: `Delete ${id} Forever`,
+      body: `Permanently remove order ${id} from Trash? This cannot be undone.`,
+      onConfirm: async () => {
+        try {
+          await postAdminSyncRaw({ action: 'delete_trashed_order', id });
+          setTrashedOrders((prev) => prev.filter((t) => t.id !== id));
+          onNotify('success', `Order ${id} deleted permanently.`);
+        } catch (err) {
+          onNotify('error', err instanceof Error ? err.message : 'Could not delete trashed order.');
+        }
+      },
+    });
+  };
+
+  const handleEmptyOrderTrash = () => {
+    setConfirmState({
+      title: 'Empty Order Trash',
+      body: `Permanently delete all ${trashedOrders.length} order(s) in Trash? This cannot be undone.`,
+      onConfirm: async () => {
+        try {
+          await postAdminSyncRaw({ action: 'empty_order_trash' });
+          setTrashedOrders([]);
+          onNotify('success', 'Order Trash emptied.');
+        } catch (err) {
+          onNotify('error', err instanceof Error ? err.message : 'Could not empty Trash.');
+        }
+      },
+    });
+  };
+
+  const handleCreateShipment = async (orderId: string, provider: CourierProvider) => {
+    try {
+      const res = await postAdminSyncRaw({ action: 'create_shipment', orderId, provider });
+      await loadSnapshot(true);
+      onNotify(
+        'success',
+        `Parcel sent to ${provider.toUpperCase()} (${String(res.trackingCode || res.consignmentId || 'dispatched')}).`
+      );
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Courier dispatch failed.');
+      throw err;
+    }
+  };
+
+  const handleTrackShipment = async (shipmentId: string) => {
+    try {
+      const res = await postAdminSyncRaw({ action: 'track_shipment', shipmentId });
+      await loadSnapshot(true);
+      onNotify('success', `Courier status updated: ${String(res.status || 'checked')}`);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Tracking refresh failed.');
+    }
+  };
+
+  const handleSaveCategory = async (category: ManagedCategory) => {
+    try {
+      await postAdminSyncRaw({ action: 'upsert_category', category });
+      await loadSnapshot(true);
+      onStorefrontMetaChanged?.();
+      onNotify('success', 'Category saved.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to save category.');
+      throw err;
+    }
+  };
+
+  const handleDeleteCategory = async (id: string) => {
+    try {
+      await postAdminSyncRaw({ action: 'delete_category', id });
+      setCategories((prev) => prev.filter((c) => c.id !== id));
+      onStorefrontMetaChanged?.();
+      onNotify('success', 'Category deleted.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to delete category.');
+    }
+  };
+
+  const handleSaveBanner = async (banner: Banner) => {
+    try {
+      await postAdminSyncRaw({ action: 'upsert_banner', banner });
+      await loadSnapshot(true);
+      onStorefrontMetaChanged?.();
+      onNotify('success', 'Banner saved.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to save banner.');
+      throw err;
+    }
+  };
+
+  const handleDeleteBanner = async (id: string) => {
+    try {
+      await postAdminSyncRaw({ action: 'delete_banner', id });
+      setBanners((prev) => prev.filter((b) => b.id !== id));
+      onStorefrontMetaChanged?.();
+      onNotify('success', 'Banner deleted.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to delete banner.');
+    }
+  };
+
+  const handleSaveCoupon = async (coupon: Coupon) => {
+    try {
+      await postAdminSyncRaw({ action: 'upsert_coupon', coupon });
+      setCoupons((prev) => {
+        const exists = prev.some((c) => c.id === coupon.id);
+        const next = exists ? prev.map((c) => (c.id === coupon.id ? coupon : c)) : [coupon, ...prev];
+        onPersistLocal('coupons', next);
+        return next;
+      });
+      onNotify('success', `Coupon ${coupon.code} saved.`);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to save coupon.');
+      throw err;
+    }
+  };
+
+  const handleDeleteCoupon = (coupon: Coupon) => {
+    setConfirmState({
+      title: 'Delete Coupon',
+      body: `Delete coupon "${coupon.code}"?`,
+      onConfirm: async () => {
+        await postAdminSyncRaw({ action: 'delete_coupon', id: coupon.id });
+        setCoupons((prev) => {
+          const next = prev.filter((c) => c.id !== coupon.id);
+          onPersistLocal('coupons', next);
+          return next;
+        });
+        onNotify('success', 'Coupon deleted.');
+      },
+    });
+  };
+
+  const handleUpdateAbandoned = async (id: string, status: AbandonedStatus, notes: string) => {
+    try {
+      await postAdminSyncRaw({ action: 'update_abandoned', id, status, notes });
+      setAbandonedCheckouts((prev) =>
+        prev.map((a) => (a.id === id ? { ...a, status, notes, updatedAt: new Date().toISOString() } : a))
+      );
+      onNotify('success', 'Follow-up updated.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to update record.');
+    }
+  };
+
+  const handleDeleteAbandoned = async (id: string) => {
+    try {
+      await postAdminSyncRaw({ action: 'delete_abandoned', id });
+      setAbandonedCheckouts((prev) => prev.filter((a) => a.id !== id));
+      onNotify('success', 'Record deleted.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to delete record.');
+    }
+  };
+
+  const handleClearAbandoned = (scope: 'dismissed' | 'all') => {
+    setConfirmState({
+      title: scope === 'dismissed' ? 'Clear Dismissed Checkouts' : 'Clear All Abandoned Checkouts',
+      body:
+        scope === 'dismissed'
+          ? 'Remove all dismissed abandoned checkout records permanently?'
+          : `Remove all ${abandonedCheckouts.length} abandoned checkout record(s) permanently?`,
+      onConfirm: async () => {
+        try {
+          await postAdminSyncRaw({ action: 'clear_abandoned', scope });
+          setAbandonedCheckouts((prev) =>
+            scope === 'dismissed' ? prev.filter((a) => a.status !== 'dismissed') : []
+          );
+          onNotify(
+            'success',
+            scope === 'dismissed' ? 'Dismissed records cleared.' : 'All abandoned checkouts cleared.'
+          );
+        } catch (err) {
+          onNotify('error', err instanceof Error ? err.message : 'Could not clear records.');
+        }
+      },
+    });
+  };
+
+  const handleClearSearchLogs = () => {
+    setConfirmState({
+      title: 'Clear Search Logs',
+      body: `Delete all ${searchLogs.length} logged storefront search entries?`,
+      onConfirm: async () => {
+        try {
+          await postAdminSyncRaw({ action: 'clear_search_logs' });
+          setSearchLogs([]);
+          onNotify('success', 'Search logs cleared.');
+        } catch (err) {
+          onNotify('error', err instanceof Error ? err.message : 'Could not clear search logs.');
+        }
+      },
+    });
+  };
+
+  const handleSaveExpense = async (expense: ExpenseEntry) => {
+    try {
+      await postAdminSyncRaw({ action: 'upsert_expense', expense });
+      await loadSnapshot(true);
+      onNotify('success', 'Expense recorded.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to save expense.');
+      throw err;
+    }
+  };
+
+  const handleDeleteExpense = async (id: string) => {
+    try {
+      await postAdminSyncRaw({ action: 'delete_expense', id });
+      setExpenses((prev) => prev.filter((e) => e.id !== id));
+      onNotify('success', 'Expense deleted.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to delete expense.');
+    }
+  };
+
+  const handleSaveIncome = async (income: IncomeEntry) => {
+    try {
+      await postAdminSyncRaw({ action: 'upsert_income', income });
+      await loadSnapshot(true);
+      onNotify('success', 'Income recorded.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to save income.');
+      throw err;
+    }
+  };
+
+  const handleDeleteIncome = async (id: string) => {
+    try {
+      await postAdminSyncRaw({ action: 'delete_income', id });
+      setIncomeEntries((prev) => prev.filter((e) => e.id !== id));
+      onNotify('success', 'Income deleted.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to delete income.');
+    }
+  };
+
+  const handleSaveSettings = async (next: WebsiteSettings, action: 'save_settings' | 'save_cms' = 'save_settings') => {
+    try {
+      await postAdminSyncRaw({ action, settings: next });
+      setSettings(next);
+      onPersistLocal('settings', next);
+      onStorefrontMetaChanged?.();
+      onNotify('success', action === 'save_cms' ? 'CMS content published.' : 'Settings saved.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to save settings.');
+      throw err;
+    }
+  };
+
+  const handleSaveRedirect = async (redirect: UrlRedirect) => {
+    try {
+      await postAdminSyncRaw({ action: 'upsert_redirect', redirect });
+      await loadSnapshot(true);
+      onStorefrontMetaChanged?.();
+      onNotify('success', 'Redirect rule saved.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to save redirect.');
+      throw err;
+    }
+  };
+
+  const handleDeleteRedirect = async (id: string) => {
+    try {
+      await postAdminSyncRaw({ action: 'delete_redirect', id });
+      setRedirects((prev) => prev.filter((r) => r.id !== id));
+      onStorefrontMetaChanged?.();
+      onNotify('success', 'Redirect deleted.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to delete redirect.');
+    }
+  };
+
+  const handleSaveStaff = async (
+    staff: Partial<StaffUserPublic> & { id: string; username: string; role: StaffRole; password?: string }
+  ) => {
+    try {
+      await postAdminSyncRaw({ action: 'upsert_staff', staff });
+      await loadSnapshot(true);
+      onNotify('success', `Staff account "${staff.username}" saved.`);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to save staff account.');
+      throw err;
+    }
+  };
+
+  const handleRevokeStaff = async (id: string) => {
+    try {
+      await postAdminSyncRaw({ action: 'revoke_staff', id });
+      await loadSnapshot(true);
+      onNotify('success', 'Active sessions revoked immediately.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to revoke sessions.');
+    }
+  };
+
+  const handleDeleteStaff = async (id: string) => {
+    try {
+      await postAdminSyncRaw({ action: 'delete_staff', id });
+      setStaffUsers((prev) => prev.filter((s) => s.id !== id));
+      onNotify('success', 'Staff account deleted.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to delete staff account.');
+    }
+  };
+
+  const groupedNav = visibleNav.reduce<Record<string, NavItem[]>>((acc, item) => {
+    if (!acc[item.group]) acc[item.group] = [];
+    acc[item.group].push(item);
+    return acc;
+  }, {});
+
+  const currentNav = visibleNav.find((n) => n.id === activeTab);
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-10 py-10 lg:py-14 space-y-8">
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-6 border-b border-[#E6E3DD]">
-        <div>
-          <h1 className="font-serif text-3xl sm:text-4xl font-normal text-[#141413]">
-            {t.adminTitle}
-          </h1>
-          <p className="text-sm text-[#66635D] mt-1">{t.adminSubtitle}</p>
-          <p className="text-xs text-[#66635D] mt-2">
-            {t.adminSignedInAs}{' '}
-            <span className="font-mono font-medium text-[#141413]">{adminSession.username}</span>
-            {' · '}
-            {cloudSyncReady ? t.adminCloudModeNote : t.adminLocalModeNote}
-          </p>
+    <div className="min-h-screen bg-[#FAFAF8] text-[#141413] flex">
+      {/* Mobile Sidebar Backdrop */}
+      {mobileNavOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/40 lg:hidden"
+          onClick={() => setMobileNavOpen(false)}
+        />
+      )}
+
+      {/* Sidebar */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 w-60 bg-[#141413] text-[#F4F2EE] flex flex-col transition-transform lg:static lg:translate-x-0 ${
+          mobileNavOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div className="h-16 px-5 border-b border-white/10 flex items-center justify-between shrink-0">
+          <div>
+            <p className="font-serif text-lg leading-none">Rupkotha</p>
+            <p className="text-[10px] uppercase tracking-widest text-white/50 mt-1">
+              Commerce Admin
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(false)}
+            className="lg:hidden text-white/70 hover:text-white"
+          >
+            <X className="w-5 h-5" />
+          </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={refreshingData}
-            onClick={() => loadAdminSnapshot(true)}
-            className="h-9 px-3.5 border border-[#E6E3DD] bg-white text-xs font-medium text-[#141413] hover:border-[#141413] inline-flex items-center gap-1.5 disabled:opacity-50"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${refreshingData ? 'animate-spin' : ''}`} />
-            {t.refreshStatus}
-          </button>
-          <button
-            type="button"
-            disabled={syncing}
-            onClick={handleSeedCatalog}
-            className="h-9 px-4 border border-[#E6E3DD] bg-white text-xs font-medium text-[#141413] hover:border-[#141413] disabled:opacity-50"
-          >
-            {syncing ? t.loading : t.seedCatalog}
-          </button>
+        <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-5">
+          {Object.entries(groupedNav).map(([group, items]) => (
+            <div key={group} className="space-y-1">
+              <p className="px-3 text-[10px] uppercase tracking-widest text-white/40 font-medium">
+                {group}
+              </p>
+              {items.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                const badgeCount =
+                  item.id === 'orders'
+                    ? orders.filter((o) => o.orderStatus === 'Order Placed').length
+                    : item.id === 'abandoned'
+                    ? abandonedCheckouts.filter((a) => a.status === 'new').length
+                    : 0;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setMobileNavOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-3 py-2 text-xs font-medium transition-colors ${
+                      active
+                        ? 'bg-white text-[#141413]'
+                        : 'text-white/75 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 truncate">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      {item.label}
+                    </span>
+                    {badgeCount > 0 && (
+                      <span
+                        className={`text-[10px] font-mono px-1.5 py-0.5 ${
+                          active ? 'bg-[#7C1D28] text-white' : 'bg-[#7C1D28] text-white'
+                        }`}
+                      >
+                        {badgeCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+
+        <div className="p-4 border-t border-white/10 space-y-2 text-xs shrink-0">
+          <div className="px-2 pb-1">
+            <p className="font-medium truncate">{adminSession.username}</p>
+            <p className="text-[10px] uppercase tracking-wider text-white/50">
+              {(adminSession.role || 'super_admin').replace('_', ' ')}
+            </p>
+          </div>
           <button
             type="button"
             onClick={onBackToStore}
-            className="h-9 px-4 bg-[#141413] text-white text-xs font-medium hover:bg-[#2A2927]"
+            className="w-full h-8 px-3 border border-white/20 text-white/80 hover:text-white hover:border-white/50 flex items-center gap-2"
           >
-            {t.storefront}
+            <Store className="w-3.5 h-3.5" />
+            View Storefront
           </button>
           <button
             type="button"
             onClick={onAdminLogout}
-            className="h-9 px-3.5 border border-[#E6E3DD] bg-white text-xs font-medium text-[#7C1D28] hover:border-[#7C1D28] inline-flex items-center gap-1.5"
+            className="w-full h-8 px-3 text-white/70 hover:text-white flex items-center gap-2"
           >
             <LogOut className="w-3.5 h-3.5" />
-            {t.adminLogOut}
+            Sign Out
           </button>
         </div>
-      </div>
+      </aside>
 
-      {/* Tabs */}
-      <div className="flex items-center gap-1 p-1 bg-[#F4F2EE] overflow-x-auto w-fit max-w-full">
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setActiveTab(tab.id)}
-            className={`px-4 py-2 text-xs font-medium whitespace-nowrap transition-colors ${
-              activeTab === tab.id
-                ? 'bg-white text-[#141413] shadow-xs'
-                : 'text-[#66635D] hover:text-[#141413]'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Overview */}
-      {activeTab === 'overview' && (
-        <div className="space-y-8">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-5 tabular-nums">
-            <div className="bg-white border border-[#E6E3DD] p-6">
-              <p className="text-xs text-[#66635D]">{t.totalRevenue}</p>
-              <p className="font-serif text-3xl text-[#141413] mt-2">{formatBDT(totalRevenue)}</p>
-            </div>
-            <div className="bg-white border border-[#E6E3DD] p-6">
-              <p className="text-xs text-[#66635D]">{t.totalOrders}</p>
-              <p className="font-serif text-3xl text-[#141413] mt-2">{orders.length}</p>
-            </div>
-            <div className="bg-white border border-[#E6E3DD] p-6">
-              <p className="text-xs text-[#66635D]">{t.totalProducts}</p>
-              <p className="font-serif text-3xl text-[#141413] mt-2">{products.length}</p>
-            </div>
-            <div className="bg-white border border-[#E6E3DD] p-6">
-              <p className="text-xs text-[#66635D]">{t.lowStock}</p>
-              <p className="font-serif text-3xl text-[#7C1D28] mt-2">{lowStockCount}</p>
-            </div>
+      {/* Main Content */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        <header className="h-16 bg-white border-b border-[#E6E3DD] px-4 sm:px-6 flex items-center justify-between sticky top-0 z-30">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              className="lg:hidden p-1.5 text-[#141413]"
+              aria-label="Open admin menu"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <h1 className="font-serif text-xl text-[#141413] truncate">
+              {currentNav?.label || 'Dashboard'}
+            </h1>
           </div>
 
-          <div className="bg-white border border-[#E6E3DD]">
-            <div className="px-6 py-4 border-b border-[#E6E3DD] flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-[#141413]">Recent Orders</h2>
+          <button
+            type="button"
+            disabled={refreshingData}
+            onClick={() => void loadSnapshot(false)}
+            className="h-9 px-3 border border-[#E6E3DD] text-xs font-medium text-[#141413] hover:border-[#141413] flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshingData ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </header>
+
+        <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">
+          {activeTab === 'overview' && (
+            <AdminOverviewTab
+              lang={lang}
+              orders={orders}
+              products={products}
+              expenses={expenses}
+              incomeEntries={incomeEntries}
+              searchLogs={searchLogs}
+              canViewFinance={hasPermission('finance.view')}
+              onNavigateTab={(tab) => setActiveTab(tab as AdminTab)}
+              onOpenOrder={(order) => {
+                setExternalOrder(order);
+                setActiveTab('orders');
+              }}
+            />
+          )}
+
+          {activeTab === 'orders' && (
+            <AdminOrdersTab
+              lang={lang}
+              orders={orders}
+              trashedOrders={trashedOrders}
+              products={products}
+              canManageCouriers={hasPermission('couriers.manage')}
+              canDeleteOrders={hasPermission('orders.delete')}
+              onUpdateOrder={handleUpdateOrder}
+              onBulkUpdateStatus={handleBulkUpdateOrderStatus}
+              onTrashOrder={handleTrashOrder}
+              onBulkTrashOrders={handleBulkTrashOrders}
+              onRestoreOrder={handleRestoreOrder}
+              onDeleteOrderPermanent={handleDeleteOrderPermanent}
+              onDeleteTrashedOrder={handleDeleteTrashedOrder}
+              onEmptyTrash={handleEmptyOrderTrash}
+              onRequestCancelOrder={handleRequestCancelOrder}
+              onCreateShipment={handleCreateShipment}
+              onViewInvoice={onViewInvoice}
+              onViewLabel={(order) => setLabelOrder(order)}
+              selectedOrderFromOutside={externalOrder}
+              onClearExternalOrder={() => setExternalOrder(null)}
+            />
+          )}
+
+          {activeTab === 'abandoned' && (
+            <AdminAbandonedTab
+              checkouts={abandonedCheckouts}
+              onUpdate={handleUpdateAbandoned}
+              onDelete={handleDeleteAbandoned}
+              onClearAbandoned={handleClearAbandoned}
+            />
+          )}
+
+          {activeTab === 'customers' && <AdminCustomersTab orders={orders} />}
+
+          {activeTab === 'products' && (
+            <AdminProductsTab
+              products={products}
+              orders={orders}
+              movements={inventoryMovements}
+              canManageProducts={hasPermission('products.manage')}
+              canManageInventory={hasPermission('inventory.manage')}
+              isSyncing={syncing}
+              authToken={adminSession.token}
+              onSessionExpired={onSessionExpired}
+              onSyncDefaultCatalog={() => void handleSyncDefaultCatalog()}
+              onSaveProduct={handleSaveProduct}
+              onDeleteProduct={handleDeleteProduct}
+              onAdjustStock={handleAdjustStock}
+              onShowToast={onNotify}
+            />
+          )}
+
+          {activeTab === 'categories' && (
+            <AdminCategoriesTab
+              categories={categories}
+              authToken={adminSession.token}
+              onSessionExpired={onSessionExpired}
+              onSaveCategory={handleSaveCategory}
+              onDeleteCategory={handleDeleteCategory}
+              onShowToast={onNotify}
+            />
+          )}
+
+          {activeTab === 'banners' && (
+            <AdminBannersTab
+              banners={banners}
+              authToken={adminSession.token}
+              onSessionExpired={onSessionExpired}
+              onSaveBanner={handleSaveBanner}
+              onDeleteBanner={handleDeleteBanner}
+              onShowToast={onNotify}
+            />
+          )}
+
+          {activeTab === 'reviews' && (
+            <AdminReviewsTab
+              authToken={adminSession.token}
+              onSessionExpired={onSessionExpired}
+              onShowToast={onNotify}
+            />
+          )}
+
+          {activeTab === 'coupons' && (
+            <AdminCouponsTab
+              coupons={coupons}
+              onSaveCoupon={handleSaveCoupon}
+              onDeleteCoupon={handleDeleteCoupon}
+              onShowToast={onNotify}
+            />
+          )}
+
+          {activeTab === 'couriers' && (
+            <AdminCouriersTab
+              shipments={shipments}
+              integrationStatus={integrationStatus}
+              onTrackShipment={handleTrackShipment}
+            />
+          )}
+
+          {activeTab === 'finance' && (
+            <AdminFinanceTab
+              orders={orders}
+              products={products}
+              expenses={expenses}
+              incomeEntries={incomeEntries}
+              canManageFinance={hasPermission('finance.manage')}
+              onSaveExpense={handleSaveExpense}
+              onDeleteExpense={handleDeleteExpense}
+              onSaveIncome={handleSaveIncome}
+              onDeleteIncome={handleDeleteIncome}
+              onShowToast={onNotify}
+            />
+          )}
+
+          {activeTab === 'search' && (
+            <AdminSearchAnalyticsTab
+              searchLogs={searchLogs}
+              onClearSearchLogs={handleClearSearchLogs}
+            />
+          )}
+
+          {activeTab === 'cms' && (
+            <AdminCmsTab
+              settings={settings}
+              activeBannerCount={banners.filter((b) => b.active && b.imageUrl).length}
+              authToken={adminSession.token}
+              onSessionExpired={onSessionExpired}
+              onShowToast={onNotify}
+              onSaveCms={(next) => handleSaveSettings(next, 'save_cms')}
+            />
+          )}
+
+          {activeTab === 'redirects' && (
+            <AdminRedirectsTab
+              redirects={redirects}
+              onSaveRedirect={handleSaveRedirect}
+              onDeleteRedirect={handleDeleteRedirect}
+              onShowToast={onNotify}
+            />
+          )}
+
+          {activeTab === 'staff' && (
+            <AdminStaffTab
+              staffUsers={staffUsers}
+              onSaveStaff={handleSaveStaff}
+              onRevokeStaff={handleRevokeStaff}
+              onDeleteStaff={handleDeleteStaff}
+              onShowToast={onNotify}
+            />
+          )}
+
+          {activeTab === 'settings' && (
+            <AdminSettingsTab
+              settings={settings}
+              authToken={adminSession.token}
+              onSessionExpired={onSessionExpired}
+              onShowToast={onNotify}
+              onSaveSettings={(next) => handleSaveSettings(next, 'save_settings')}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Printable Shipping Label Modal */}
+      {labelOrder && (
+        <ShippingLabelModal
+          order={labelOrder}
+          settings={settings}
+          onClose={() => setLabelOrder(null)}
+        />
+      )}
+
+      {/* Confirmation Modal */}
+      {confirmState && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white border border-[#E6E3DD] max-w-sm w-full p-6 space-y-4">
+            <h3 className="font-serif text-lg text-[#141413]">{confirmState.title}</h3>
+            <p className="text-sm text-[#66635D]">{confirmState.body}</p>
+            <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setActiveTab('orders')}
-                className="text-xs text-[#66635D] hover:text-[#141413]"
+                onClick={() => setConfirmState(null)}
+                className="h-9 px-4 border border-[#E6E3DD] text-xs"
               >
-                {t.viewAll}
+                Cancel
               </button>
-            </div>
-            {orders.length === 0 ? (
-              <p className="p-8 text-sm text-[#66635D]">No orders recorded yet.</p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm border-collapse tabular-nums">
-                  <thead>
-                    <tr className="border-b border-[#E6E3DD] text-xs text-[#66635D]">
-                      <th className="px-6 py-3 font-medium">Order</th>
-                      <th className="px-6 py-3 font-medium">Customer</th>
-                      <th className="px-6 py-3 font-medium">Payment</th>
-                      <th className="px-6 py-3 font-medium">Status</th>
-                      <th className="px-6 py-3 font-medium text-right">Total</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#F0EDE7]">
-                    {orders.slice(0, 6).map((o) => (
-                      <tr key={o.id}>
-                        <td className="px-6 py-3.5 font-mono text-xs font-medium">{o.id}</td>
-                        <td className="px-6 py-3.5">{o.customerName}</td>
-                        <td className="px-6 py-3.5 text-xs text-[#66635D]">
-                          {o.paymentMethod} · {o.paymentStatus}
-                        </td>
-                        <td className="px-6 py-3.5 text-xs">{getStatusLabel(o.orderStatus, lang)}</td>
-                        <td className="px-6 py-3.5 text-right font-medium">{formatBDT(o.total)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Products CRUD */}
-      {activeTab === 'products' && (
-        <div className="space-y-8">
-          <form
-            onSubmit={handleSaveProduct}
-            className="bg-white border border-[#E6E3DD] p-6 sm:p-8 space-y-5"
-          >
-            <div className="flex items-center justify-between border-b border-[#E6E3DD] pb-4">
-              <h2 className="font-serif text-xl font-normal text-[#141413]">
-                {editingProductId ? t.editProduct : t.addProduct}
-              </h2>
-              {editingProductId && (
-                <button
-                  type="button"
-                  onClick={resetProdForm}
-                  className="text-xs text-[#66635D] hover:text-[#141413]"
-                >
-                  {t.cancel}
-                </button>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              <input
-                type="text"
-                required
-                placeholder="Name (English)"
-                value={prodForm.name}
-                onChange={(e) => setProdForm({ ...prodForm, name: e.target.value })}
-                className="h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm"
-              />
-              <input
-                type="text"
-                placeholder="Name (Bangla, optional)"
-                value={prodForm.nameBn}
-                onChange={(e) => setProdForm({ ...prodForm, nameBn: e.target.value })}
-                className="h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm"
-              />
-              <input
-                type="text"
-                placeholder="SKU (e.g. RK-SR-010)"
-                value={prodForm.sku}
-                onChange={(e) => setProdForm({ ...prodForm, sku: e.target.value })}
-                className="h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm font-mono"
-              />
-              <select
-                value={prodForm.category}
-                onChange={(e) => {
-                  const cat = e.target.value as 'women' | 'baby';
-                  setProdForm({
-                    ...prodForm,
-                    category: cat,
-                    subcategory:
-                      cat === 'women' ? WOMEN_SUBCATEGORIES[0] : BABY_SUBCATEGORIES[0],
-                  });
-                }}
-                className="h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm"
-              >
-                <option value="women">Women</option>
-                <option value="baby">Baby</option>
-              </select>
-              <select
-                value={prodForm.subcategory}
-                onChange={(e) => setProdForm({ ...prodForm, subcategory: e.target.value })}
-                className="h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm"
-              >
-                {availableSubcategories.map((sub) => (
-                  <option key={sub} value={sub}>
-                    {getSubcategoryLabel(sub, lang)}
-                  </option>
-                ))}
-              </select>
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="number"
-                  required
-                  min={1}
-                  placeholder="Price (৳)"
-                  value={prodForm.regularPrice}
-                  onChange={(e) => setProdForm({ ...prodForm, regularPrice: e.target.value })}
-                  className="h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm tabular-nums"
-                />
-                <input
-                  type="number"
-                  min={0}
-                  placeholder="Sale (৳)"
-                  value={prodForm.discountPrice}
-                  onChange={(e) => setProdForm({ ...prodForm, discountPrice: e.target.value })}
-                  className="h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm tabular-nums"
-                />
-              </div>
-              <input
-                type="text"
-                placeholder="Colors (comma-separated)"
-                value={prodForm.colorsText}
-                onChange={(e) => setProdForm({ ...prodForm, colorsText: e.target.value })}
-                className="h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm"
-              />
-              <input
-                type="text"
-                placeholder="Sizes (comma-separated)"
-                value={prodForm.sizesText}
-                onChange={(e) => setProdForm({ ...prodForm, sizesText: e.target.value })}
-                className="h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm"
-              />
-              <input
-                type="number"
-                min={0}
-                placeholder="Stock per variant"
-                value={prodForm.defaultStock}
-                onChange={(e) => {
-                  setStockModified(true);
-                  setProdForm({ ...prodForm, defaultStock: e.target.value });
-                }}
-                className="h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm tabular-nums"
-              />
-              <input
-                type="text"
-                placeholder="Fabric"
-                value={prodForm.fabric}
-                onChange={(e) => setProdForm({ ...prodForm, fabric: e.target.value })}
-                className="h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm"
-              />
-              <input
-                type="text"
-                placeholder="Image URL (/src/assets/... or https://)"
-                value={prodForm.imageUrl}
-                onChange={(e) => setProdForm({ ...prodForm, imageUrl: e.target.value })}
-                className="h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm lg:col-span-2"
-              />
-            </div>
-
-            <textarea
-              rows={2}
-              placeholder="Product description"
-              value={prodForm.description}
-              onChange={(e) => setProdForm({ ...prodForm, description: e.target.value })}
-              className="w-full p-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm"
-            />
-
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div className="flex items-center gap-6 text-xs text-[#141413]">
-                <label className="inline-flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={prodForm.published}
-                    onChange={(e) => setProdForm({ ...prodForm, published: e.target.checked })}
-                    className="accent-[#141413]"
-                  />
-                  {t.publishStatus}
-                </label>
-                <label className="inline-flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={prodForm.isFeatured}
-                    onChange={(e) => setProdForm({ ...prodForm, isFeatured: e.target.checked })}
-                    className="accent-[#141413]"
-                  />
-                  Featured
-                </label>
-              </div>
               <button
-                type="submit"
-                className="h-10 px-6 bg-[#141413] text-white text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[#2A2927]"
+                type="button"
+                onClick={() => {
+                  const action = confirmState.onConfirm;
+                  setConfirmState(null);
+                  void action();
+                }}
+                className="h-9 px-4 bg-[#7C1D28] text-white text-xs font-medium"
               >
-                <Plus className="w-3.5 h-3.5" />
-                {editingProductId ? t.save : t.addProduct}
+                Confirm
               </button>
             </div>
-          </form>
-
-          <div className="bg-white border border-[#E6E3DD] overflow-x-auto">
-            <table className="w-full text-left text-sm border-collapse tabular-nums">
-              <thead>
-                <tr className="border-b border-[#E6E3DD] text-xs text-[#66635D] bg-[#FAFAF8]">
-                  <th className="px-5 py-3 font-medium">Piece</th>
-                  <th className="px-5 py-3 font-medium">SKU</th>
-                  <th className="px-5 py-3 font-medium">Price</th>
-                  <th className="px-5 py-3 font-medium">Status</th>
-                  <th className="px-5 py-3 font-medium text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#F0EDE7]">
-                {products.map((p) => (
-                  <tr key={p.id}>
-                    <td className="px-5 py-3.5">
-                      <div className="flex items-center gap-3 min-w-[200px]">
-                        <SafeImage
-                          src={p.images[0]}
-                          alt={p.name}
-                          className="w-10 h-12 object-cover bg-[#F4F2EE] border border-[#E6E3DD] shrink-0"
-                        />
-                        <div>
-                          <p className="font-medium text-[#141413]">{p.name}</p>
-                          <p className="text-xs text-[#66635D]">
-                            {p.category} · {getSubcategoryLabel(p.subcategory, lang)}
-                          </p>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-5 py-3.5 font-mono text-xs text-[#66635D]">{p.sku}</td>
-                    <td className="px-5 py-3.5 font-medium">
-                      {formatBDT(p.discountPrice ?? p.regularPrice)}
-                    </td>
-                    <td className="px-5 py-3.5">
-                      <button
-                        type="button"
-                        onClick={() => handleTogglePublished(p)}
-                        className="text-xs underline underline-offset-4 text-[#141413]"
-                      >
-                        {p.published ? t.publishStatus : t.draftStatus}
-                      </button>
-                    </td>
-                    <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => handleEditProduct(p)}
-                        aria-label={t.edit}
-                        className="p-2 text-[#66635D] hover:text-[#141413]"
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteProduct(p.id)}
-                        aria-label={t.delete}
-                        className="p-2 text-[#66635D] hover:text-[#7C1D28]"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
           </div>
         </div>
-      )}
-
-      {/* Orders Management */}
-      {activeTab === 'orders' && (
-        <div className="space-y-5">
-          <div className="flex flex-col sm:flex-row gap-3">
-            <input
-              type="search"
-              placeholder="Search order ID, name, or phone..."
-              value={orderSearch}
-              onChange={(e) => setOrderSearch(e.target.value)}
-              className="flex-1 h-10 px-3.5 bg-white border border-[#E6E3DD] text-sm"
-            />
-            <select
-              value={orderStatusFilter}
-              onChange={(e) => setOrderStatusFilter(e.target.value as 'all' | OrderStatus)}
-              className="h-10 px-3 bg-white border border-[#E6E3DD] text-xs"
-            >
-              <option value="all">All Statuses</option>
-              {ALL_ORDER_STATUSES.map((s) => (
-                <option key={s} value={s}>
-                  {getStatusLabel(s, lang)}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="bg-white border border-[#E6E3DD] divide-y divide-[#E6E3DD]">
-            {filteredOrders.length === 0 ? (
-              <p className="p-8 text-sm text-[#66635D]">No matching orders found.</p>
-            ) : (
-              filteredOrders.map((order) => {
-                const draft = courierDrafts[order.id] ?? {
-                  courier: order.courier || '',
-                  trackingNumber: order.trackingNumber || '',
-                };
-                return (
-                  <div key={order.id} className="p-6 space-y-4">
-                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-2 text-sm">
-                          <span className="font-mono font-medium text-[#141413]">{order.id}</span>
-                          <span className="text-[#9E9B94]">·</span>
-                          <span className="font-medium text-[#141413]">{order.customerName}</span>
-                          <span className="text-[#9E9B94]">·</span>
-                          <span className="text-[#66635D] tabular-nums">{order.phone}</span>
-                        </div>
-                        <p className="text-xs text-[#66635D]">
-                          {order.address}, {order.district} · {order.paymentMethod}
-                          {order.paymentMethod === 'COD' && order.advancePaid
-                            ? ` (৳${order.advancePaid} advance via ${order.advanceMethod || 'bKash'})`
-                            : ''}
-                          {order.paymentTrxId ? ` · TrxID: ${order.paymentTrxId}` : ''} ·{' '}
-                          <strong className="text-[#141413] tabular-nums">
-                            {formatBDT(order.total)}
-                          </strong>
-                          {order.paymentMethod === 'COD' && typeof order.dueOnDelivery === 'number'
-                            ? ` (COD due: ${formatBDT(order.dueOnDelivery)})`
-                            : ''}
-                        </p>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2.5">
-                        <select
-                          value={order.orderStatus}
-                          onChange={(e) =>
-                            handleUpdateOrder(order, {
-                              orderStatus: e.target.value as OrderStatus,
-                            })
-                          }
-                          className="h-9 px-2.5 bg-[#FAFAF8] border border-[#E6E3DD] text-xs"
-                        >
-                          {ALL_ORDER_STATUSES.map((s) => (
-                            <option key={s} value={s}>
-                              {getStatusLabel(s, lang)}
-                            </option>
-                          ))}
-                        </select>
-
-                        <select
-                          value={order.paymentStatus}
-                          onChange={(e) =>
-                            handleUpdateOrder(order, {
-                              paymentStatus: e.target.value as PaymentStatus,
-                            })
-                          }
-                          className="h-9 px-2.5 bg-[#FAFAF8] border border-[#E6E3DD] text-xs"
-                        >
-                          <option value="Pending">Pending</option>
-                          <option value="Verified">Verified</option>
-                          <option value="Failed">Failed</option>
-                        </select>
-
-                        <button
-                          type="button"
-                          onClick={() => onViewInvoice(order)}
-                          className="h-9 px-3 border border-[#E6E3DD] text-xs font-medium inline-flex items-center gap-1.5 hover:border-[#141413]"
-                        >
-                          <FileText className="w-3.5 h-3.5" />
-                          {t.viewInvoice}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col sm:flex-row gap-2.5">
-                      <input
-                        type="text"
-                        placeholder="Courier (e.g. Pathao, Steadfast)"
-                        value={draft.courier}
-                        onChange={(e) =>
-                          setCourierDrafts((prev) => ({
-                            ...prev,
-                            [order.id]: { ...draft, courier: e.target.value },
-                          }))
-                        }
-                        className="h-9 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-xs sm:w-56"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Tracking reference"
-                        value={draft.trackingNumber}
-                        onChange={(e) =>
-                          setCourierDrafts((prev) => ({
-                            ...prev,
-                            [order.id]: { ...draft, trackingNumber: e.target.value },
-                          }))
-                        }
-                        className="h-9 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-xs font-mono sm:w-56"
-                      />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleUpdateOrder(order, {
-                            courier: draft.courier,
-                            trackingNumber: draft.trackingNumber,
-                          })
-                        }
-                        className="h-9 px-4 border border-[#141413] text-xs font-medium hover:bg-[#141413] hover:text-white transition-colors"
-                      >
-                        Save Courier
-                      </button>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Coupons Management */}
-      {activeTab === 'coupons' && (
-        <div className="space-y-8">
-          <form
-            onSubmit={handleCreateCoupon}
-            className="bg-white border border-[#E6E3DD] p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end"
-          >
-            <div className="space-y-1">
-              <label className="block text-xs text-[#66635D]">Code</label>
-              <input
-                type="text"
-                required
-                placeholder="WELCOME15"
-                value={couponForm.code}
-                onChange={(e) => setCouponForm({ ...couponForm, code: e.target.value })}
-                className="w-full h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-xs font-mono uppercase"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="block text-xs text-[#66635D]">Type</label>
-              <select
-                value={couponForm.discountType}
-                onChange={(e) =>
-                  setCouponForm({
-                    ...couponForm,
-                    discountType: e.target.value as 'percentage' | 'fixed',
-                  })
-                }
-                className="w-full h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-xs"
-              >
-                <option value="percentage">Percentage (%)</option>
-                <option value="fixed">Fixed (৳)</option>
-              </select>
-            </div>
-            <div className="space-y-1">
-              <label className="block text-xs text-[#66635D]">Value</label>
-              <input
-                type="number"
-                required
-                min={1}
-                placeholder="10"
-                value={couponForm.discountValue}
-                onChange={(e) => setCouponForm({ ...couponForm, discountValue: e.target.value })}
-                className="w-full h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-xs tabular-nums"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="block text-xs text-[#66635D]">Min Order (৳)</label>
-              <input
-                type="number"
-                min={0}
-                value={couponForm.minOrderValue}
-                onChange={(e) => setCouponForm({ ...couponForm, minOrderValue: e.target.value })}
-                className="w-full h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-xs tabular-nums"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="block text-xs text-[#66635D]">Expiry</label>
-              <input
-                type="date"
-                value={couponForm.expiryDate}
-                onChange={(e) => setCouponForm({ ...couponForm, expiryDate: e.target.value })}
-                className="w-full h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-xs"
-              />
-            </div>
-            <button
-              type="submit"
-              className="h-10 px-5 bg-[#141413] text-white text-xs font-medium hover:bg-[#2A2927]"
-            >
-              {t.addCoupon}
-            </button>
-          </form>
-
-          <div className="bg-white border border-[#E6E3DD] overflow-x-auto">
-            <table className="w-full text-left text-sm border-collapse tabular-nums">
-              <thead>
-                <tr className="border-b border-[#E6E3DD] text-xs text-[#66635D] bg-[#FAFAF8]">
-                  <th className="px-5 py-3 font-medium">Code</th>
-                  <th className="px-5 py-3 font-medium">Discount</th>
-                  <th className="px-5 py-3 font-medium">Min Order</th>
-                  <th className="px-5 py-3 font-medium">Usage</th>
-                  <th className="px-5 py-3 font-medium">Status</th>
-                  <th className="px-5 py-3 font-medium text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#F0EDE7]">
-                {coupons.map((c) => (
-                  <tr key={c.id}>
-                    <td className="px-5 py-3.5 font-mono text-xs font-medium">{c.code}</td>
-                    <td className="px-5 py-3.5">
-                      {c.discountType === 'percentage'
-                        ? `${c.discountValue}%`
-                        : formatBDT(c.discountValue)}
-                    </td>
-                    <td className="px-5 py-3.5">{formatBDT(c.minOrderValue)}</td>
-                    <td className="px-5 py-3.5 text-xs text-[#66635D]">
-                      {c.usedCount} / {c.usageLimit}
-                    </td>
-                    <td className="px-5 py-3.5">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleCoupon(c)}
-                        className="text-xs underline underline-offset-4"
-                      >
-                        {c.active ? 'Active' : 'Paused'}
-                      </button>
-                    </td>
-                    <td className="px-5 py-3.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteCoupon(c.id)}
-                        aria-label={t.delete}
-                        className="p-2 text-[#66635D] hover:text-[#7C1D28]"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* Store Settings */}
-      {activeTab === 'settings' && (
-        <form
-          onSubmit={handleSaveSettings}
-          className="bg-white border border-[#E6E3DD] p-6 sm:p-8 max-w-3xl space-y-5"
-        >
-          <h2 className="font-serif text-xl font-normal text-[#141413] pb-4 border-b border-[#E6E3DD]">
-            Storefront Content &amp; Delivery Settings
-          </h2>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-[#141413]">Hero Title (EN)</label>
-              <input
-                type="text"
-                value={settingsDraft.heroTitle}
-                onChange={(e) => setSettingsDraft({ ...settingsDraft, heroTitle: e.target.value })}
-                className="w-full h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-[#141413]">Hero Title (BN)</label>
-              <input
-                type="text"
-                value={settingsDraft.heroTitleBn || ''}
-                onChange={(e) =>
-                  setSettingsDraft({ ...settingsDraft, heroTitleBn: e.target.value })
-                }
-                className="w-full h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-[#141413]">Hero Subtitle (EN)</label>
-            <textarea
-              rows={2}
-              value={settingsDraft.heroSubtitle}
-              onChange={(e) =>
-                setSettingsDraft({ ...settingsDraft, heroSubtitle: e.target.value })
-              }
-              className="w-full p-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-[#141413]">About Us (EN)</label>
-            <textarea
-              rows={3}
-              value={settingsDraft.aboutUs}
-              onChange={(e) => setSettingsDraft({ ...settingsDraft, aboutUs: e.target.value })}
-              className="w-full p-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 tabular-nums">
-            <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-[#141413]">Dhaka Delivery (৳)</label>
-              <input
-                type="number"
-                min={0}
-                value={settingsDraft.dhakaDeliveryFee}
-                onChange={(e) =>
-                  setSettingsDraft({
-                    ...settingsDraft,
-                    dhakaDeliveryFee: Number(e.target.value) || 0,
-                  })
-                }
-                className="w-full h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-[#141413]">Outside Dhaka (৳)</label>
-              <input
-                type="number"
-                min={0}
-                value={settingsDraft.outsideDhakaDeliveryFee}
-                onChange={(e) =>
-                  setSettingsDraft({
-                    ...settingsDraft,
-                    outsideDhakaDeliveryFee: Number(e.target.value) || 0,
-                  })
-                }
-                className="w-full h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-[#141413]">Free Threshold (৳)</label>
-              <input
-                type="number"
-                min={0}
-                value={settingsDraft.freeDeliveryThreshold}
-                onChange={(e) =>
-                  setSettingsDraft({
-                    ...settingsDraft,
-                    freeDeliveryThreshold: Number(e.target.value) || 0,
-                  })
-                }
-                className="w-full h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-[#141413]">
-                bKash / Nagad Personal Number
-              </label>
-              <input
-                type="text"
-                value={settingsDraft.merchantPhone}
-                onChange={(e) =>
-                  setSettingsDraft({ ...settingsDraft, merchantPhone: e.target.value })
-                }
-                className="w-full h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm font-mono"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-[#141413]">Support Email</label>
-              <input
-                type="email"
-                value={settingsDraft.supportEmail}
-                onChange={(e) =>
-                  setSettingsDraft({ ...settingsDraft, supportEmail: e.target.value })
-                }
-                className="w-full h-10 px-3 bg-[#FAFAF8] border border-[#E6E3DD] text-sm"
-              />
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            className="h-11 px-7 bg-[#141413] text-white text-xs font-medium hover:bg-[#2A2927]"
-          >
-            {t.saveSettings}
-          </button>
-        </form>
       )}
     </div>
   );

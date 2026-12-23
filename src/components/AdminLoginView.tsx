@@ -2,8 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Eye, EyeOff, Lock } from 'lucide-react';
 import { TranslationSet } from '../utils/translations';
 
+import { AdminPermission, StaffRole } from '../types';
+
 export interface AdminSession {
   username: string;
+  role?: StaffRole;
+  staffId?: string;
+  permissions?: AdminPermission[];
   token?: string;
   expiresAt?: number;
 }
@@ -107,6 +112,9 @@ export function AdminLoginView({ t, onAuthenticated, onBackToStore }: AdminLogin
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         username?: string;
+        role?: StaffRole;
+        staffId?: string;
+        permissions?: AdminPermission[];
         token?: string;
         expiresAt?: number;
         error?: string;
@@ -125,6 +133,9 @@ export function AdminLoginView({ t, onAuthenticated, onBackToStore }: AdminLogin
 
       onAuthenticated({
         username: data.username,
+        role: data.role,
+        staffId: data.staffId,
+        permissions: data.permissions,
         token: data.token,
         expiresAt: data.expiresAt,
       });

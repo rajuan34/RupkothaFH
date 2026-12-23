@@ -16,6 +16,9 @@ interface HeaderProps {
   onOpenCart: () => void;
   user: AuthUser | null;
   isAdmin: boolean;
+  promoBarText?: string;
+  storeName?: string;
+  logoUrl?: string;
 }
 
 export function Header({
@@ -31,6 +34,9 @@ export function Header({
   onOpenCart,
   user,
   isAdmin,
+  promoBarText,
+  storeName,
+  logoUrl,
 }: HeaderProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -49,15 +55,28 @@ export function Header({
 
   return (
     <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-sm border-b border-[#E6E3DD] no-print">
+      {promoBarText && (
+        <div className="bg-[#141413] text-[#F4F2EE] text-[11px] sm:text-xs text-center px-4 py-1.5 tracking-wide">
+          {promoBarText}
+        </div>
+      )}
       {/* Strict 3-Zone Top Bar Contract */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-10 h-16 flex items-center justify-between gap-4 lg:gap-8">
-        {/* Zone 1: Single-line Brand Wordmark */}
+        {/* Zone 1: Single-line Brand Wordmark / Logo */}
         <button
           type="button"
           onClick={() => handleNav('home', 'all')}
-          className="font-serif text-xl sm:text-2xl font-medium tracking-tight text-[#141413] whitespace-nowrap shrink-0"
+          className="font-serif text-xl sm:text-2xl font-medium tracking-tight text-[#141413] whitespace-nowrap shrink-0 flex items-center gap-2.5"
         >
-          {t.brandWordmark}
+          {logoUrl?.trim() ? (
+            <img
+              src={logoUrl.trim()}
+              alt={storeName || t.brandWordmark}
+              className="h-8 w-auto max-w-[140px] object-contain"
+            />
+          ) : (
+            storeName?.trim() || t.brandWordmark
+          )}
         </button>
 
         {/* Zone 2: Concise single-line navigation links */}

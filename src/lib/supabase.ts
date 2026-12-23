@@ -2,7 +2,9 @@ import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
 import {
   ADMIN_EMAIL,
   AuthUser,
+  Banner,
   Coupon,
+  ManagedCategory,
   Order,
   OrderTracking,
   Product,
@@ -175,6 +177,39 @@ export function isAdminUser(user: AuthUser | null): boolean {
   );
 }
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export async function signUpWithEmailPassword(
+  email: string,
+  password: string,
+  fullName?: string
+): Promise<{ user: AuthUser | null; needsConfirmation: boolean }> {
+  if (!supabase) {
+    throw new Error('Supabase is not configured yet. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
+  }
+  const cleanEmail = email.trim().toLowerCase();
+  if (!EMAIL_RE.test(cleanEmail)) {
+    throw new Error('Please enter a valid email address.');
+  }
+  if (password.length < 6) {
+    throw new Error('Password must be at least 6 characters.');
+  }
+  const cleanName = fullName?.trim().slice(0, 120);
+  const { data, error } = await supabase.auth.signUp({
+    email: cleanEmail,
+    password,
+    options: {
+      emailRedirectTo: `${window.location.origin}/account`,
+      ...(cleanName ? { data: { full_name: cleanName } } : {}),
+    },
+  });
+  if (error) throw new Error(error.message);
+  return {
+    user: toAuthUser(data.user ?? null),
+    needsConfirmation: !data.session,
+  };
+}
+
 export async function signInWithEmailPassword(
   email: string,
   password: string
@@ -182,66 +217,30 @@ export async function signInWithEmailPassword(
   if (!supabase) {
     throw new Error('Supabase is not configured yet. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
   }
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-  if (error) throw new Error(error.message);
-  return toAuthUser(data.user);
-}
-
-export async function signUpWithEmailPassword(
-  email: string,
-  password: string,
-  fullName?: string
-): Promise<{ user: AuthUser | null; needsEmailConfirm: boolean }> {
-  if (!supabase) {
-    throw new Error('Supabase is not configured yet. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
+  const cleanEmail = email.trim().toLowerCase();
+  if (!EMAIL_RE.test(cleanEmail)) {
+    throw new Error('Please enter a valid email address.');
   }
-  const { data, error } = await supabase.auth.signUp({
-    email,
+  if (!password) {
+    throw new Error('Please enter your password.');
+  }
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: cleanEmail,
     password,
-    options: {
-      data: fullName ? { full_name: fullName } : undefined,
-      emailRedirectTo: `${window.location.origin}/account`,
-    },
   });
   if (error) throw new Error(error.message);
-  return {
-    user: toAuthUser(data.user),
-    needsEmailConfirm: !data.session,
-  };
-}
-
-export async function signInWithGoogle(): Promise<void> {
-  if (!supabase) {
-    throw new Error('Supabase is not configured yet. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
-  }
-  const { error } = await supabase.auth.signInWithOAuth({
-    provider: 'google',
-    options: {
-      redirectTo: `${window.location.origin}/account`,
-      queryParams: { prompt: 'select_account' },
-    },
-  });
-  if (error) throw new Error(error.message);
+  return toAuthUser(data.user ?? data.session?.user ?? null);
 }
 
 export async function resendVerificationEmail(email: string): Promise<void> {
   if (!supabase) {
     throw new Error('Supabase is not configured yet.');
   }
+  const cleanEmail = email.trim().toLowerCase();
   const { error } = await supabase.auth.resend({
     type: 'signup',
-    email,
+    email: cleanEmail,
     options: { emailRedirectTo: `${window.location.origin}/account` },
-  });
-  if (error) throw new Error(error.message);
-}
-
-export async function requestPasswordReset(email: string): Promise<void> {
-  if (!supabase) {
-    throw new Error('Supabase is not configured yet.');
-  }
-  const { error } = await supabase.auth.resetPasswordForEmail(email, {
-    redirectTo: `${window.location.origin}/account`,
   });
   if (error) throw new Error(error.message);
 }
@@ -273,6 +272,12 @@ export function rowToProduct(row: Record<string, unknown>): Product {
     ...(row.discount_price !== null && row.discount_price !== undefined
       ? { discountPrice: Number(row.discount_price) }
       : {}),
+    ...(row.cost_price !== null && row.cost_price !== undefined
+      ? { costPrice: Number(row.cost_price) }
+      : {}),
+    ...(row.low_stock_threshold !== null && row.low_stock_threshold !== undefined
+      ? { lowStockThreshold: Number(row.low_stock_threshold) }
+      : {}),
     sku: String(row.sku ?? ''),
     colors: Array.isArray(row.colors) ? (row.colors as string[]) : [],
     sizes: Array.isArray(row.sizes) ? (row.sizes as string[]) : [],
@@ -303,6 +308,8 @@ export function productToRow(p: Product): Record<string, unknown> {
     subcategory: p.subcategory,
     regular_price: p.regularPrice,
     discount_price: typeof p.discountPrice === 'number' ? p.discountPrice : null,
+    cost_price: typeof p.costPrice === 'number' ? p.costPrice : 0,
+    low_stock_threshold: typeof p.lowStockThreshold === 'number' ? p.lowStockThreshold : 5,
     sku: p.sku,
     colors: p.colors,
     sizes: p.sizes,
@@ -349,34 +356,108 @@ export function couponToRow(c: Coupon): Record<string, unknown> {
 
 export function rowToSettings(row: Record<string, unknown>): Partial<WebsiteSettings> {
   const out: Partial<WebsiteSettings> = {};
-  if (typeof row.hero_title === 'string') out.heroTitle = row.hero_title;
-  if (typeof row.hero_title_bn === 'string') out.heroTitleBn = row.hero_title_bn;
-  if (typeof row.hero_subtitle === 'string') out.heroSubtitle = row.hero_subtitle;
-  if (typeof row.hero_subtitle_bn === 'string') out.heroSubtitleBn = row.hero_subtitle_bn;
-  if (typeof row.hero_image === 'string') out.heroImage = row.hero_image;
-  if (typeof row.about_us === 'string') out.aboutUs = row.about_us;
-  if (typeof row.about_us_bn === 'string') out.aboutUsBn = row.about_us_bn;
-  if (typeof row.return_policy === 'string') out.returnPolicy = row.return_policy;
-  if (typeof row.return_policy_bn === 'string') out.returnPolicyBn = row.return_policy_bn;
-  if (typeof row.delivery_info === 'string') out.deliveryInfo = row.delivery_info;
-  if (typeof row.delivery_info_bn === 'string') out.deliveryInfoBn = row.delivery_info_bn;
-  if (row.free_delivery_threshold !== null && row.free_delivery_threshold !== undefined) {
-    out.freeDeliveryThreshold = Number(row.free_delivery_threshold);
+  const strMap: [string, keyof WebsiteSettings][] = [
+    ['store_name', 'storeName'],
+    ['logo_url', 'logoUrl'],
+    ['store_address', 'storeAddress'],
+    ['store_address_bn', 'storeAddressBn'],
+    ['currency', 'currency'],
+    ['timezone', 'timezone'],
+    ['default_courier', 'defaultCourier'],
+    ['order_prefix', 'orderPrefix'],
+    ['hero_title', 'heroTitle'],
+    ['hero_title_bn', 'heroTitleBn'],
+    ['hero_subtitle', 'heroSubtitle'],
+    ['hero_subtitle_bn', 'heroSubtitleBn'],
+    ['hero_image', 'heroImage'],
+    ['about_us', 'aboutUs'],
+    ['about_us_bn', 'aboutUsBn'],
+    ['return_policy', 'returnPolicy'],
+    ['return_policy_bn', 'returnPolicyBn'],
+    ['delivery_info', 'deliveryInfo'],
+    ['delivery_info_bn', 'deliveryInfoBn'],
+    ['privacy_policy', 'privacyPolicy'],
+    ['privacy_policy_bn', 'privacyPolicyBn'],
+    ['terms_conditions', 'termsConditions'],
+    ['terms_conditions_bn', 'termsConditionsBn'],
+    ['contact_info', 'contactInfo'],
+    ['contact_info_bn', 'contactInfoBn'],
+    ['footer_tagline', 'footerTagline'],
+    ['footer_tagline_bn', 'footerTaglineBn'],
+    ['promo_bar_text', 'promoBarText'],
+    ['promo_bar_text_bn', 'promoBarTextBn'],
+    ['merchant_phone', 'merchantPhone'],
+    ['support_email', 'supportEmail'],
+    ['ga4_measurement_id', 'ga4MeasurementId'],
+    ['meta_pixel_id', 'metaPixelId'],
+  ];
+  for (const [dbKey, appKey] of strMap) {
+    if (typeof row[dbKey] === 'string') {
+      (out as Record<string, unknown>)[appKey] = row[dbKey];
+    }
   }
-  if (row.dhaka_delivery_fee !== null && row.dhaka_delivery_fee !== undefined) {
-    out.dhakaDeliveryFee = Number(row.dhaka_delivery_fee);
+  const numMap: [string, keyof WebsiteSettings][] = [
+    ['free_delivery_threshold', 'freeDeliveryThreshold'],
+    ['dhaka_delivery_fee', 'dhakaDeliveryFee'],
+    ['outside_dhaka_delivery_fee', 'outsideDhakaDeliveryFee'],
+    ['extra_delivery_fee', 'extraDeliveryFee'],
+  ];
+  for (const [dbKey, appKey] of numMap) {
+    if (row[dbKey] !== null && row[dbKey] !== undefined) {
+      (out as Record<string, unknown>)[appKey] = Number(row[dbKey]);
+    }
   }
-  if (row.outside_dhaka_delivery_fee !== null && row.outside_dhaka_delivery_fee !== undefined) {
-    out.outsideDhakaDeliveryFee = Number(row.outside_dhaka_delivery_fee);
+  if (typeof row.promo_bar_enabled === 'boolean') {
+    out.promoBarEnabled = row.promo_bar_enabled;
   }
-  if (typeof row.merchant_phone === 'string') out.merchantPhone = row.merchant_phone;
-  if (typeof row.support_email === 'string') out.supportEmail = row.support_email;
   return out;
+}
+
+export function rowToBanner(row: Record<string, unknown>): Banner {
+  return {
+    id: String(row.id),
+    title: String(row.title ?? ''),
+    ...(row.title_bn ? { titleBn: String(row.title_bn) } : {}),
+    ...(row.subtitle ? { subtitle: String(row.subtitle) } : {}),
+    ...(row.subtitle_bn ? { subtitleBn: String(row.subtitle_bn) } : {}),
+    imageUrl: String(row.image_url ?? ''),
+    ...(row.link_url ? { linkUrl: String(row.link_url) } : {}),
+    ...(row.cta_label ? { ctaLabel: String(row.cta_label) } : {}),
+    ...(row.cta_label_bn ? { ctaLabelBn: String(row.cta_label_bn) } : {}),
+    displayOrder: Number(row.display_order ?? 0),
+    active: Boolean(row.active),
+    ...(row.created_at ? { createdAt: String(row.created_at) } : {}),
+  };
+}
+
+export function rowToCategory(row: Record<string, unknown>): ManagedCategory {
+  return {
+    id: String(row.id),
+    name: String(row.name ?? ''),
+    ...(row.name_bn ? { nameBn: String(row.name_bn) } : {}),
+    slug: String(row.slug ?? ''),
+    ...(row.image_url ? { imageUrl: String(row.image_url) } : {}),
+    ...(row.banner_url ? { bannerUrl: String(row.banner_url) } : {}),
+    ...(row.description ? { description: String(row.description) } : {}),
+    ...(row.description_bn ? { descriptionBn: String(row.description_bn) } : {}),
+    displayOrder: Number(row.display_order ?? 0),
+    enabled: Boolean(row.enabled),
+    ...(row.created_at ? { createdAt: String(row.created_at) } : {}),
+  };
 }
 
 export function settingsToRow(s: WebsiteSettings): Record<string, unknown> {
   return {
     id: 'main',
+    store_name: s.storeName ?? 'Rupkotha',
+    logo_url: s.logoUrl ?? null,
+    store_address: s.storeAddress ?? null,
+    store_address_bn: s.storeAddressBn ?? null,
+    currency: s.currency ?? 'BDT',
+    timezone: s.timezone ?? 'Asia/Dhaka',
+    default_courier: s.defaultCourier ?? null,
+    extra_delivery_fee: s.extraDeliveryFee ?? 0,
+    order_prefix: s.orderPrefix ?? 'RK-',
     hero_title: s.heroTitle,
     hero_title_bn: s.heroTitleBn ?? null,
     hero_subtitle: s.heroSubtitle,
@@ -388,11 +469,24 @@ export function settingsToRow(s: WebsiteSettings): Record<string, unknown> {
     return_policy_bn: s.returnPolicyBn ?? null,
     delivery_info: s.deliveryInfo,
     delivery_info_bn: s.deliveryInfoBn ?? null,
+    privacy_policy: s.privacyPolicy ?? null,
+    privacy_policy_bn: s.privacyPolicyBn ?? null,
+    terms_conditions: s.termsConditions ?? null,
+    terms_conditions_bn: s.termsConditionsBn ?? null,
+    contact_info: s.contactInfo ?? null,
+    contact_info_bn: s.contactInfoBn ?? null,
+    footer_tagline: s.footerTagline ?? null,
+    footer_tagline_bn: s.footerTaglineBn ?? null,
+    promo_bar_text: s.promoBarText ?? null,
+    promo_bar_text_bn: s.promoBarTextBn ?? null,
+    promo_bar_enabled: Boolean(s.promoBarEnabled),
     free_delivery_threshold: s.freeDeliveryThreshold,
     dhaka_delivery_fee: s.dhakaDeliveryFee,
     outside_dhaka_delivery_fee: s.outsideDhakaDeliveryFee,
     merchant_phone: s.merchantPhone,
     support_email: s.supportEmail,
+    ga4_measurement_id: s.ga4MeasurementId ?? null,
+    meta_pixel_id: s.metaPixelId ?? null,
   };
 }
 
@@ -407,12 +501,19 @@ export function rowToOrder(row: Record<string, unknown>): Order {
     ...(row.upazila ? { upazila: String(row.upazila) } : {}),
     address: String(row.address),
     ...(row.order_notes ? { orderNotes: String(row.order_notes) } : {}),
+    ...(row.internal_notes ? { internalNotes: String(row.internal_notes) } : {}),
     items: Array.isArray(row.items) ? (row.items as Order['items']) : [],
     subtotal: Number(row.subtotal ?? 0),
     deliveryFee: Number(row.delivery_fee ?? 0),
     discount: Number(row.discount ?? 0),
     ...(row.coupon_code ? { couponCode: String(row.coupon_code) } : {}),
     total: Number(row.total ?? 0),
+    ...(row.courier_cost !== null && row.courier_cost !== undefined
+      ? { courierCost: Number(row.courier_cost) }
+      : {}),
+    ...(row.refund_amount !== null && row.refund_amount !== undefined
+      ? { refundAmount: Number(row.refund_amount) }
+      : {}),
     paymentMethod: row.payment_method as Order['paymentMethod'],
     ...(row.advance_method ? { advanceMethod: row.advance_method as Order['advanceMethod'] } : {}),
     ...(row.advance_paid !== null && row.advance_paid !== undefined
@@ -429,7 +530,11 @@ export function rowToOrder(row: Record<string, unknown>): Order {
     orderStatus: row.order_status as Order['orderStatus'],
     ...(row.courier ? { courier: String(row.courier) } : {}),
     ...(row.tracking_number ? { trackingNumber: String(row.tracking_number) } : {}),
+    ...(row.courier_consignment_id ? { courierConsignmentId: String(row.courier_consignment_id) } : {}),
+    ...(row.courier_status ? { courierStatus: String(row.courier_status) } : {}),
+    ...(typeof row.stock_deducted === 'boolean' ? { stockDeducted: row.stock_deducted } : {}),
     createdAt: String(row.created_at ?? new Date().toISOString()),
+    ...(row.updated_at ? { updatedAt: String(row.updated_at) } : {}),
     statusHistory: Array.isArray(row.status_history)
       ? (row.status_history as Order['statusHistory'])
       : [],
@@ -505,51 +610,80 @@ export async function fetchStorefrontFromSupabase(includeDrafts: boolean): Promi
   products: Product[] | null;
   coupons: Coupon[] | null;
   settings: Partial<WebsiteSettings> | null;
+  banners: Banner[] | null;
+  categories: ManagedCategory[] | null;
 }> {
   if (!supabase) {
-    return { products: null, coupons: null, settings: null };
+    return { products: null, coupons: null, settings: null, banners: null, categories: null };
   }
 
   let products: Product[] | null = null;
   let coupons: Coupon[] | null = null;
   let settings: Partial<WebsiteSettings> | null = null;
+  let banners: Banner[] | null = null;
+  let categories: ManagedCategory[] | null = null;
 
-  try {
-    let prodQuery = supabase.from('products').select('*').limit(100);
-    if (!includeDrafts) prodQuery = prodQuery.eq('published', true);
-    const { data, error } = await prodQuery;
-    if (!error && data && data.length > 0) {
-      products = data.map((r) => rowToProduct(r as Record<string, unknown>));
-    }
-  } catch {
-    // Graceful fallback
+  let prodQuery = supabase
+    .from('products')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(100);
+  if (!includeDrafts) prodQuery = prodQuery.eq('published', true);
+
+  let coupQuery = supabase.from('coupons').select('*').limit(50);
+  if (!includeDrafts) coupQuery = coupQuery.eq('active', true);
+
+  const bannerQuery = supabase
+    .from('banners')
+    .select('*')
+    .eq('active', true)
+    .order('display_order', { ascending: true });
+
+  const categoryQuery = supabase
+    .from('categories')
+    .select('*')
+    .eq('enabled', true)
+    .order('display_order', { ascending: true });
+
+  const [prodRes, coupRes, setRes, banRes, catRes] = await Promise.allSettled([
+    prodQuery,
+    coupQuery,
+    supabase.from('settings').select('*').eq('id', 'main').maybeSingle(),
+    bannerQuery,
+    categoryQuery,
+  ]);
+
+  if (setRes.status === 'fulfilled' && !setRes.value.error && setRes.value.data) {
+    settings = rowToSettings(setRes.value.data as Record<string, unknown>);
   }
 
-  try {
-    let coupQuery = supabase.from('coupons').select('*').limit(50);
-    if (!includeDrafts) coupQuery = coupQuery.eq('active', true);
-    const { data, error } = await coupQuery;
-    if (!error && data && data.length > 0) {
-      coupons = data.map((r) => rowToCoupon(r as Record<string, unknown>));
-    }
-  } catch {
-    // Graceful fallback
+  if (
+    prodRes.status === 'fulfilled' &&
+    !prodRes.value.error &&
+    Array.isArray(prodRes.value.data) &&
+    (prodRes.value.data.length > 0 || settings !== null)
+  ) {
+    products = prodRes.value.data.map((r) => rowToProduct(r as Record<string, unknown>));
   }
 
-  try {
-    const { data, error } = await supabase
-      .from('settings')
-      .select('*')
-      .eq('id', 'main')
-      .maybeSingle();
-    if (!error && data) {
-      settings = rowToSettings(data as Record<string, unknown>);
-    }
-  } catch {
-    // Graceful fallback
+  if (
+    coupRes.status === 'fulfilled' &&
+    !coupRes.value.error &&
+    Array.isArray(coupRes.value.data) &&
+    (coupRes.value.data.length > 0 || settings !== null)
+  ) {
+    coupons = coupRes.value.data.map((r) => rowToCoupon(r as Record<string, unknown>));
   }
 
-  return { products, coupons, settings };
+  if (banRes.status === 'fulfilled' && !banRes.value.error && Array.isArray(banRes.value.data)) {
+    banners = banRes.value.data.map((r) => rowToBanner(r as Record<string, unknown>));
+  }
+
+  if (catRes.status === 'fulfilled' && !catRes.value.error && Array.isArray(catRes.value.data)) {
+    categories = catRes.value.data.map((r) => rowToCategory(r as Record<string, unknown>));
+  }
+
+  return { products, coupons, settings, banners, categories };
 }
 
 export async function fetchOrdersFromSupabase(
@@ -587,10 +721,14 @@ export async function submitOrderToSupabase(
   return true;
 }
 
-export async function lookupTrackingInSupabase(orderId: string): Promise<OrderTracking | null> {
-  if (!supabase) return null;
-  const { data, error } = await supabase.rpc('get_order_tracking', {
+export async function lookupTrackingInSupabase(
+  orderId: string,
+  phone: string
+): Promise<OrderTracking | null> {
+  if (!supabase || !orderId || !phone) return null;
+  const { data, error } = await supabase.rpc('get_order_tracking_verified', {
     p_order_id: orderId,
+    p_phone: phone,
   });
   if (error || !Array.isArray(data) || data.length === 0) return null;
   return rowToTracking(data[0] as Record<string, unknown>);

@@ -7,7 +7,16 @@ export type AppView =
   | 'checkout'
   | 'tracking'
   | 'account'
-  | 'admin';
+  | 'admin'
+  | 'page';
+
+export type CmsPageSlug =
+  | 'about'
+  | 'contact'
+  | 'delivery-policy'
+  | 'return-policy'
+  | 'privacy-policy'
+  | 'terms';
 
 export type CategoryFilter = 'all' | 'women' | 'baby' | 'wishlist';
 export type SortOption = 'featured' | 'newest' | 'price_asc' | 'price_desc';
@@ -26,6 +35,31 @@ export type OrderStatus =
 export type AdvancePaymentMethod = 'bKash' | 'Nagad' | 'BanglaQR';
 export type PaymentMethod = 'COD' | AdvancePaymentMethod;
 export type PaymentStatus = 'Pending' | 'Verified' | 'Failed';
+
+export type CourierProvider = 'steadfast' | 'redx' | 'pathao';
+
+export type StaffRole = 'super_admin' | 'admin' | 'moderator';
+
+export type AdminPermission =
+  | 'dashboard.view'
+  | 'orders.manage'
+  | 'orders.delete'
+  | 'customers.view'
+  | 'abandoned.manage'
+  | 'products.manage'
+  | 'inventory.manage'
+  | 'categories.manage'
+  | 'banners.manage'
+  | 'coupons.manage'
+  | 'couriers.manage'
+  | 'finance.view'
+  | 'finance.manage'
+  | 'analytics.view'
+  | 'cms.manage'
+  | 'redirects.manage'
+  | 'settings.manage'
+  | 'integrations.manage'
+  | 'staff.manage';
 
 export const COD_ADVANCE_AMOUNT = 160;
 export const ADMIN_EMAIL = 'rajuan.r34.gameing@gmail.com';
@@ -93,6 +127,8 @@ export interface Product {
   subcategory: string;
   regularPrice: number;
   discountPrice?: number;
+  costPrice?: number;
+  lowStockThreshold?: number;
   sku: string;
   colors: string[];
   sizes: string[];
@@ -124,7 +160,9 @@ export interface CartItem {
 export interface OrderItem {
   productId: string;
   name: string;
+  sku?: string;
   price: number;
+  costPrice?: number;
   color: string;
   size: string;
   quantity: number;
@@ -135,6 +173,7 @@ export interface StatusHistoryEntry {
   status: string;
   timestamp: string;
   note?: string;
+  actor?: string;
 }
 
 export interface Order {
@@ -147,12 +186,15 @@ export interface Order {
   upazila?: string;
   address: string;
   orderNotes?: string;
+  internalNotes?: string;
   items: OrderItem[];
   subtotal: number;
   deliveryFee: number;
   discount: number;
   couponCode?: string;
   total: number;
+  courierCost?: number;
+  refundAmount?: number;
   paymentMethod: PaymentMethod;
   advanceMethod?: AdvancePaymentMethod;
   advancePaid?: number;
@@ -163,8 +205,19 @@ export interface Order {
   orderStatus: OrderStatus;
   courier?: string;
   trackingNumber?: string;
+  courierConsignmentId?: string;
+  courierStatus?: string;
+  stockDeducted?: boolean;
   createdAt: string;
+  updatedAt?: string;
   statusHistory: StatusHistoryEntry[];
+}
+
+export interface TrashedOrder {
+  id: string;
+  order: Order;
+  trashedAt: string;
+  trashedBy: string;
 }
 
 export interface OrderTracking {
@@ -207,6 +260,15 @@ export interface Coupon {
 }
 
 export interface WebsiteSettings {
+  storeName?: string;
+  logoUrl?: string;
+  storeAddress?: string;
+  storeAddressBn?: string;
+  currency?: string;
+  timezone?: string;
+  defaultCourier?: CourierProvider | '';
+  extraDeliveryFee?: number;
+  orderPrefix?: string;
   heroTitle: string;
   heroTitleBn?: string;
   heroSubtitle: string;
@@ -218,11 +280,158 @@ export interface WebsiteSettings {
   returnPolicyBn?: string;
   deliveryInfo: string;
   deliveryInfoBn?: string;
+  privacyPolicy?: string;
+  privacyPolicyBn?: string;
+  termsConditions?: string;
+  termsConditionsBn?: string;
+  contactInfo?: string;
+  contactInfoBn?: string;
+  footerTagline?: string;
+  footerTaglineBn?: string;
+  promoBarText?: string;
+  promoBarTextBn?: string;
+  promoBarEnabled?: boolean;
   freeDeliveryThreshold: number;
   dhakaDeliveryFee: number;
   outsideDhakaDeliveryFee: number;
   merchantPhone: string;
   supportEmail: string;
+  ga4MeasurementId?: string;
+  metaPixelId?: string;
+}
+
+export interface ManagedCategory {
+  id: string;
+  name: string;
+  nameBn?: string;
+  slug: string;
+  imageUrl?: string;
+  bannerUrl?: string;
+  description?: string;
+  descriptionBn?: string;
+  displayOrder: number;
+  enabled: boolean;
+  createdAt?: string;
+}
+
+export interface Banner {
+  id: string;
+  title: string;
+  titleBn?: string;
+  subtitle?: string;
+  subtitleBn?: string;
+  imageUrl: string;
+  linkUrl?: string;
+  ctaLabel?: string;
+  ctaLabelBn?: string;
+  displayOrder: number;
+  active: boolean;
+  createdAt?: string;
+}
+
+export type AbandonedStatus = 'new' | 'contacted' | 'recovered' | 'dismissed';
+
+export interface AbandonedCheckout {
+  id: string;
+  customerName: string;
+  phone: string;
+  district: string;
+  address: string;
+  items: CartItem[];
+  subtotal: number;
+  progressStep: string;
+  status: AbandonedStatus;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ExpenseCategory = 'product_purchase' | 'courier' | 'packaging' | 'marketing' | 'other';
+
+export interface ExpenseEntry {
+  id: string;
+  category: ExpenseCategory;
+  amount: number;
+  description: string;
+  expenseDate: string;
+  createdBy?: string;
+  createdAt?: string;
+}
+
+export type IncomeCategory = 'other' | 'adjustment' | 'wholesale';
+
+export interface IncomeEntry {
+  id: string;
+  category: IncomeCategory;
+  amount: number;
+  description: string;
+  entryDate: string;
+  createdBy?: string;
+  createdAt?: string;
+}
+
+export interface SearchLogEntry {
+  id: string;
+  keyword: string;
+  normalizedKeyword: string;
+  resultCount: number;
+  matchedProductIds: string[];
+  createdAt: string;
+}
+
+export interface UrlRedirect {
+  id: string;
+  sourcePath: string;
+  destinationUrl: string;
+  statusCode: 301 | 302;
+  active: boolean;
+  hitCount: number;
+  createdAt?: string;
+}
+
+export interface CourierShipment {
+  id: string;
+  orderId: string;
+  provider: CourierProvider;
+  consignmentId?: string;
+  trackingCode?: string;
+  status: string;
+  codAmount: number;
+  deliveryCharge: number;
+  responseSummary?: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InventoryMovement {
+  id: string;
+  productId: string;
+  variantKey: string;
+  delta: number;
+  previousQty?: number;
+  newQty?: number;
+  reason: string;
+  orderId?: string;
+  createdBy?: string;
+  createdAt: string;
+}
+
+export interface StaffUserPublic {
+  id: string;
+  username: string;
+  displayName: string;
+  email?: string;
+  role: StaffRole;
+  permissions: AdminPermission[];
+  active: boolean;
+  tokenVersion: number;
+  lastLoginAt?: string;
+  createdAt?: string;
+}
+
+export interface IntegrationStatus {
+  supabaseAdmin: boolean;
+  couriers: Record<CourierProvider, { configured: boolean; missingVars: string[] }>;
 }
 
 export interface ToastMessage {
@@ -237,4 +446,3 @@ export interface AuthUser {
   displayName?: string | null;
   emailVerified: boolean;
 }
-

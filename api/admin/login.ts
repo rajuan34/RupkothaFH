@@ -2,7 +2,9 @@ import {
   buildAdminSessionCookie,
   handleAdminLogin,
   HeaderMap,
+  issueStaffSession,
 } from '../_lib/adminAuth.js';
+import { authenticateStaffUser } from '../_lib/supabaseAdmin.js';
 
 interface VercelRequestLike {
   method?: string;
@@ -16,7 +18,7 @@ interface VercelResponseLike {
   json(body: unknown): void;
 }
 
-export default function handler(req: VercelRequestLike, res: VercelResponseLike) {
+export default async function handler(req: VercelRequestLike, res: VercelResponseLike) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
 
@@ -48,6 +50,32 @@ export default function handler(req: VercelRequestLike, res: VercelResponseLike)
   const result = handleAdminLogin(parsedBody, clientKey);
   if (result.status >= 200 && result.status < 300 && typeof result.payload.token === 'string') {
     res.setHeader('Set-Cookie', buildAdminSessionCookie(result.payload.token, req.headers));
+    res.status(result.status).json(result.payload);
+    return;
   }
+
+  if (result.status === 401 || result.status === 409) {
+    const username = typeof parsedBody.username === 'string' ? parsedBody.username.trim() : '';
+    const password = typeof parsedBody.password === 'string' ? parsedBody.password : '';
+    if (username && password) {
+      const staff = await authenticateStaffUser(username, password);
+      if (staff) {
+        const session = issueStaffSession(staff);
+        res.setHeader('Set-Cookie', buildAdminSessionCookie(session.token, req.headers));
+        res.status(200).json({
+          ok: true,
+          username: staff.username,
+          displayName: staff.display_name,
+          role: staff.role,
+          staffId: staff.id,
+          permissions: session.permissions,
+          token: session.token,
+          expiresAt: session.expiresAt,
+        });
+        return;
+      }
+    }
+  }
+
   res.status(result.status).json(result.payload);
 }

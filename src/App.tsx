@@ -1,17 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AdminPermission,
   AppView,
   AuthUser,
+  Banner,
   CartItem,
   CategoryFilter,
+  CmsPageSlug,
   Coupon,
   Language,
   Order,
   Product,
+  StaffRole,
   ToastMessage,
+  UrlRedirect,
   WebsiteSettings,
 } from './types';
 import { INITIAL_COUPONS, INITIAL_PRODUCTS, INITIAL_SETTINGS } from './data/catalog';
+import {
+  initAnalytics,
+  trackAddToCart,
+  trackPageView,
+  trackPurchaseOnce,
+  trackViewProduct,
+} from './utils/analytics';
 import { translations } from './utils/translations';
 import { calculateDiscount, formatBDT } from './utils/validation';
 import {
@@ -44,6 +56,7 @@ import { SizeGuideModal } from './components/SizeGuideModal';
 import { SupportWidget } from './components/SupportWidget';
 import type { AdminSession } from './components/AdminLoginView';
 import { AdminDashboard } from './components/AdminDashboard';
+import { CmsPageView } from './components/CmsPageView';
 
 function readLocalStorage<T>(key: string, fallback: T): T {
   try {
@@ -69,22 +82,7 @@ function StorefrontApp() {
   );
   const [settings, setSettings] = useState<WebsiteSettings>(() => {
     const saved = readLocalStorage<Partial<WebsiteSettings>>('rupkotha_admin_settings', {});
-    const merged = { ...INITIAL_SETTINGS, ...saved };
-    if (!merged.merchantPhone || merged.merchantPhone === '01700-000000') {
-      merged.merchantPhone = INITIAL_SETTINGS.merchantPhone;
-    }
-    if (merged.dhakaDeliveryFee === 80 && merged.outsideDhakaDeliveryFee === 150) {
-      merged.dhakaDeliveryFee = 160;
-      merged.outsideDhakaDeliveryFee = 160;
-      merged.freeDeliveryThreshold = 0;
-      merged.deliveryInfo = INITIAL_SETTINGS.deliveryInfo;
-      merged.deliveryInfoBn = INITIAL_SETTINGS.deliveryInfoBn;
-    }
-    if (merged.aboutUs?.includes('Dhanmondi') || merged.aboutUsBn?.includes('ধানমন্ডি')) {
-      merged.aboutUs = INITIAL_SETTINGS.aboutUs;
-      merged.aboutUsBn = INITIAL_SETTINGS.aboutUsBn;
-    }
-    return merged;
+    return { ...INITIAL_SETTINGS, ...saved };
   });
 
   const initialRoute = parseLocation(window.location.pathname, window.location.search);
@@ -93,6 +91,9 @@ function StorefrontApp() {
     : null;
 
   const [currentView, setCurrentView] = useState<AppView>(initialRoute.view);
+  const [cmsSlug, setCmsSlug] = useState<CmsPageSlug>(initialRoute.pageSlug || 'about');
+  const [banners, setBanners] = useState<Banner[]>([]);
+  const [redirects, setRedirects] = useState<UrlRedirect[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>(initialRoute.category);
   const [selectedSubcategory, setSelectedSubcategory] = useState<string>(initialRoute.subcategory);
   const [searchQuery, setSearchQuery] = useState<string>(initialRoute.searchQuery);
@@ -163,8 +164,75 @@ function StorefrontApp() {
     document.title = getDocumentTitle(currentView, lang, {
       category: selectedCategory,
       product: selectedProduct,
+      pageSlug: cmsSlug,
     });
-  }, [currentView, lang, selectedCategory, selectedProduct]);
+  }, [currentView, lang, selectedCategory, selectedProduct, cmsSlug]);
+
+  // Load public storefront meta (banners, redirects, settings/analytics IDs)
+  const loadStorefrontMeta = useCallback(() => {
+    fetch('/api/storefront-meta', { headers: { Accept: 'application/json' }, cache: 'no-store' })
+      .then(async (res) => (res.ok ? res.json() : null))
+      .then((data: { banners?: Banner[]; redirects?: UrlRedirect[]; settings?: Partial<WebsiteSettings> } | null) => {
+        if (!data) return;
+        if (Array.isArray(data.banners)) setBanners(data.banners);
+        if (Array.isArray(data.redirects)) setRedirects(data.redirects);
+        if (data.settings) {
+          const nextMetaSettings = data.settings;
+          setSettings((prev) => {
+            const merged = { ...prev, ...nextMetaSettings };
+            try {
+              localStorage.setItem('rupkotha_admin_settings', JSON.stringify(merged));
+            } catch {
+              // Ignore quota errors
+            }
+            return merged;
+          });
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    loadStorefrontMeta();
+  }, [loadStorefrontMeta]);
+
+  // Initialize GA4 & Meta Pixel whenever valid IDs exist
+  useEffect(() => {
+    initAnalytics(settings.ga4MeasurementId, settings.metaPixelId);
+  }, [settings.ga4MeasurementId, settings.metaPixelId]);
+
+  // Track virtual page views
+  useEffect(() => {
+    trackPageView(`${window.location.pathname}${window.location.search}`, document.title);
+  }, [currentView, selectedCategory, selectedProduct, cmsSlug]);
+
+  // Enforce active URL redirects with single-hop loop guard
+  useEffect(() => {
+    if (redirects.length === 0) return;
+    const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
+    const rule = redirects.find(
+      (r) => r.active && (r.sourcePath.replace(/\/+$/, '') || '/') === currentPath
+    );
+    if (!rule) return;
+    const dest = rule.destinationUrl.trim();
+    if (!dest || dest === currentPath) return;
+    fetch('/api/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'redirect_hit', id: rule.id }),
+    }).catch(() => {});
+    if (/^https?:\/\//i.test(dest)) {
+      window.location.replace(dest);
+    } else {
+      window.history.replaceState({}, '', dest);
+      const parsed = parseLocation(dest, window.location.search);
+      setCurrentView(parsed.view);
+      setSelectedCategory(parsed.category);
+      setSelectedSubcategory(parsed.subcategory);
+      setSearchQuery(parsed.searchQuery);
+      if (parsed.pageSlug) setCmsSlug(parsed.pageSlug);
+    }
+  }, [redirects]);
 
   useEffect(() => {
     localStorage.setItem('rupkotha_cart', JSON.stringify(cart));
@@ -189,12 +257,25 @@ function StorefrontApp() {
     })
       .then(async (res) => {
         if (!res.ok) return null;
-        return (await res.json()) as { valid?: boolean; username?: string; expiresAt?: number };
+        return (await res.json()) as {
+          valid?: boolean;
+          username?: string;
+          expiresAt?: number;
+          role?: StaffRole;
+          staffId?: string;
+          permissions?: AdminPermission[];
+        };
       })
       .then((data) => {
         if (!active) return;
         if (data?.valid && data.username) {
-          setAdminSession({ username: data.username, expiresAt: data.expiresAt });
+          setAdminSession({
+            username: data.username,
+            expiresAt: data.expiresAt,
+            role: data.role,
+            staffId: data.staffId,
+            permissions: data.permissions,
+          });
         }
       })
       .catch(() => {
@@ -303,7 +384,10 @@ function StorefrontApp() {
     );
   }, [lang, notify]);
 
-  // Load public catalog, coupons, and settings cleanly from Supabase
+  // Load public catalog, coupons, banners, and settings directly from Supabase (works even if API meta endpoint is unavailable)
+  const adminSessionActiveRef = useRef(Boolean(adminSession));
+  adminSessionActiveRef.current = Boolean(adminSession);
+
   useEffect(() => {
     if (!authReady) return;
     let active = true;
@@ -313,30 +397,26 @@ function StorefrontApp() {
         const remote = await fetchStorefrontFromSupabase(isCloudAdmin);
         if (!active) return;
 
-        if (remote.products) {
+        if (remote.products !== null) {
           setProducts(remote.products);
+          if (!adminSessionActiveRef.current) {
+            persistLocalAdmin('products', remote.products);
+          }
         }
-        if (remote.coupons) {
+        if (remote.coupons !== null) {
           setCoupons(remote.coupons);
+          if (!adminSessionActiveRef.current) {
+            persistLocalAdmin('coupons', remote.coupons);
+          }
+        }
+        if (remote.banners !== null) {
+          setBanners(remote.banners);
         }
         if (remote.settings) {
           const remoteSettings = remote.settings;
           setSettings((prev) => {
             const merged = { ...prev, ...remoteSettings };
-            if (!merged.merchantPhone || merged.merchantPhone === '01700-000000') {
-              merged.merchantPhone = INITIAL_SETTINGS.merchantPhone;
-            }
-            if (merged.dhakaDeliveryFee === 80 && merged.outsideDhakaDeliveryFee === 150) {
-              merged.dhakaDeliveryFee = 160;
-              merged.outsideDhakaDeliveryFee = 160;
-              merged.freeDeliveryThreshold = 0;
-              merged.deliveryInfo = INITIAL_SETTINGS.deliveryInfo;
-              merged.deliveryInfoBn = INITIAL_SETTINGS.deliveryInfoBn;
-            }
-            if (merged.aboutUs?.includes('Dhanmondi') || merged.aboutUsBn?.includes('ধানমন্ডি')) {
-              merged.aboutUs = INITIAL_SETTINGS.aboutUs;
-              merged.aboutUsBn = INITIAL_SETTINGS.aboutUsBn;
-            }
+            persistLocalAdmin('settings', merged);
             return merged;
           });
         }
@@ -349,7 +429,7 @@ function StorefrontApp() {
     return () => {
       active = false;
     };
-  }, [authReady, isCloudAdmin]);
+  }, [authReady, isCloudAdmin, persistLocalAdmin]);
 
   // Resolve pending /product/:slug--id deep link once catalog finishes loading
   useEffect(() => {
@@ -383,6 +463,7 @@ function StorefrontApp() {
       setSelectedSubcategory(parsed.subcategory);
       setSearchQuery(parsed.searchQuery);
       setCurrentView(parsed.view);
+      if (parsed.pageSlug) setCmsSlug(parsed.pageSlug);
       if (parsed.view === 'product' && parsed.productToken) {
         const found = findProductByToken(productsRef.current, parsed.productToken);
         setSelectedProduct(found);
@@ -452,11 +533,53 @@ function StorefrontApp() {
         subcategory: view === 'catalog' ? nextSub : 'all',
         searchQuery: view === 'catalog' ? searchQuery : '',
         product: view === 'product' ? selectedProduct : null,
+        pageSlug: view === 'page' ? cmsSlug : undefined,
       });
       pushRouteUrl(nextPath, false);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [pushRouteUrl, searchQuery, selectedCategory, selectedProduct, selectedSubcategory]
+    [cmsSlug, pushRouteUrl, searchQuery, selectedCategory, selectedProduct, selectedSubcategory]
+  );
+
+  const handleOpenPage = useCallback(
+    (slug: CmsPageSlug) => {
+      setCmsSlug(slug);
+      setSelectedProduct(null);
+      setPendingProductToken(null);
+      setCurrentView('page');
+      pushRouteUrl(`/${slug}`, false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [pushRouteUrl]
+  );
+
+  const handleNavigateUrl = useCallback(
+    (rawUrl: string) => {
+      const target = (rawUrl || '/shop').trim();
+      if (/^https?:\/\//i.test(target)) {
+        window.location.href = target;
+        return;
+      }
+      const pathPart = target.startsWith('/') ? target : `/${target}`;
+      const [pathname, searchPart = ''] = pathPart.split('?');
+      const parsed = parseLocation(pathname, searchPart ? `?${searchPart}` : '');
+      setSelectedCategory(parsed.category);
+      setSelectedSubcategory(parsed.subcategory);
+      setSearchQuery(parsed.searchQuery);
+      setCurrentView(parsed.view);
+      if (parsed.pageSlug) setCmsSlug(parsed.pageSlug);
+      if (parsed.view === 'product' && parsed.productToken) {
+        const found = findProductByToken(productsRef.current, parsed.productToken);
+        setSelectedProduct(found);
+        setPendingProductToken(found ? null : parsed.productToken);
+      } else {
+        setSelectedProduct(null);
+        setPendingProductToken(null);
+      }
+      pushRouteUrl(pathPart, false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [pushRouteUrl]
   );
 
   const handleCatalogCategoryChange = useCallback(
@@ -558,6 +681,12 @@ function StorefrontApp() {
       ];
     });
 
+    trackAddToCart({
+      id: product.id,
+      name: product.name,
+      price: product.discountPrice ?? product.regularPrice,
+      quantity: qty,
+    });
     setIsCartOpen(true);
     notify('success', t.addedToBag);
   };
@@ -624,6 +753,12 @@ function StorefrontApp() {
 
   const handleSelectProduct = useCallback(
     (product: Product) => {
+      trackViewProduct({
+        id: product.id,
+        name: product.name,
+        category: product.category,
+        price: product.discountPrice ?? product.regularPrice,
+      });
       setSelectedProduct(product);
       setPendingProductToken(null);
       setCurrentView('product');
@@ -634,6 +769,7 @@ function StorefrontApp() {
   );
 
   const handleOrderComplete = (order: Order, syncedToCloud: boolean) => {
+    trackPurchaseOnce(order);
     setOrders((prev) => [order, ...prev.filter((o) => o.id !== order.id)]);
     setCart([]);
     setAppliedCoupon(null);
@@ -655,20 +791,32 @@ function StorefrontApp() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FAFAF8] text-[#141413] overflow-x-hidden">
-      <Header
-        lang={lang}
-        setLang={setLang}
-        t={t}
-        currentView={currentView}
-        selectedCategory={selectedCategory}
-        searchQuery={searchQuery}
-        onSearchChange={handleSearchChange}
-        onNavigate={navigate}
-        cartCount={cartCount}
-        onOpenCart={() => setIsCartOpen(true)}
-        user={user}
-        isAdmin={isAdmin}
-      />
+      {currentView !== 'admin' && (
+        <Header
+          lang={lang}
+          setLang={setLang}
+          t={t}
+          currentView={currentView}
+          selectedCategory={selectedCategory}
+          searchQuery={searchQuery}
+          onSearchChange={handleSearchChange}
+          onNavigate={navigate}
+          cartCount={cartCount}
+          onOpenCart={() => setIsCartOpen(true)}
+          user={user}
+          isAdmin={isAdmin}
+          promoBarText={
+            settings.promoBarEnabled
+              ? (lang === 'bn'
+                  ? settings.promoBarTextBn || settings.promoBarText
+                  : settings.promoBarText
+                )?.trim() || undefined
+              : undefined
+          }
+          storeName={settings.storeName}
+          logoUrl={settings.logoUrl}
+        />
+      )}
 
       <main className="flex-1">
         {currentView === 'home' && (
@@ -677,12 +825,23 @@ function StorefrontApp() {
             t={t}
             settings={settings}
             products={products}
+            banners={banners}
             wishlist={wishlist}
             onToggleWishlist={toggleWishlist}
             onSelectProduct={handleSelectProduct}
             onQuickAdd={addToCart}
             onNavigate={navigate}
+            onNavigateUrl={handleNavigateUrl}
             onOpenSupport={() => setIsSupportOpen(true)}
+          />
+        )}
+
+        {currentView === 'page' && (
+          <CmsPageView
+            slug={cmsSlug}
+            lang={lang}
+            settings={settings}
+            onBack={() => navigate('home', 'all')}
           />
         )}
 
@@ -715,6 +874,7 @@ function StorefrontApp() {
             onBack={() => navigate('catalog', selectedProduct.category)}
             onOpenSizeGuide={() => setSizeGuideOpen(true)}
             deliveryInfo={deliveryInfo}
+            defaultReviewerName={user?.displayName || ''}
           />
         )}
 
@@ -786,11 +946,20 @@ function StorefrontApp() {
             onViewInvoice={setInvoiceOrder}
             onNotify={notify}
             onBackToStore={() => navigate('home', 'all')}
+            onStorefrontMetaChanged={loadStorefrontMeta}
           />
         )}
       </main>
 
-      <Footer lang={lang} t={t} settings={settings} onNavigate={navigate} />
+      {currentView !== 'admin' && (
+        <Footer
+          lang={lang}
+          t={t}
+          settings={settings}
+          onNavigate={navigate}
+          onOpenPage={handleOpenPage}
+        />
+      )}
 
       <CartDrawer
         isOpen={isCartOpen}
