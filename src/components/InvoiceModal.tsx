@@ -3,6 +3,7 @@ import { Printer, X } from 'lucide-react';
 import { Language, Order, WebsiteSettings } from '../types';
 import { getStatusLabel, TranslationSet } from '../utils/translations';
 import { formatBDT } from '../utils/validation';
+import { STORE_CONTACT_PHONE } from '../data/catalog';
 
 interface InvoiceModalProps {
   order: Order;
@@ -18,7 +19,7 @@ export function InvoiceModal({ order, settings, lang, t, onClose }: InvoiceModal
     lang === 'bn'
       ? settings.storeAddressBn?.trim() || settings.storeAddress?.trim() || 'মা লক্ষ্মী সুপার মার্কেট, ত্রিশাল, ময়মনসিংহ'
       : settings.storeAddress?.trim() || 'Ma Lokkhi Super Market, Trishal, Mymensingh';
-  const phone = settings.merchantPhone?.trim() || '+880 1961258862';
+  const phone = STORE_CONTACT_PHONE;
 
   return (
     <div

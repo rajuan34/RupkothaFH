@@ -87,12 +87,17 @@ export function AdminSettingsTab({
             />
           </div>
           <div>
-            <label className="block text-xs text-[#66635D] mb-1">Merchant Phone</label>
+            <label className="block text-xs text-[#66635D] mb-1">
+              Merchant Phone (bKash / Nagad)
+            </label>
             <input
               value={draft.merchantPhone}
               onChange={(e) => updateDraft('merchantPhone', e.target.value)}
               className="w-full h-10 px-3 border border-[#E6E3DD] font-mono text-xs"
             />
+            <p className="text-[11px] text-[#66635D] mt-1 tabular-nums">
+              Contact &amp; WhatsApp Business: 01961258862
+            </p>
           </div>
           <div>
             <label className="block text-xs text-[#66635D] mb-1">Order ID Prefix</label>

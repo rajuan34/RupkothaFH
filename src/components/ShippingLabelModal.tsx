@@ -2,6 +2,7 @@ import React from 'react';
 import { Printer, X } from 'lucide-react';
 import { Order, WebsiteSettings } from '../types';
 import { formatBDT } from '../utils/validation';
+import { STORE_CONTACT_PHONE } from '../data/catalog';
 
 interface ShippingLabelModalProps {
   order: Order;
@@ -32,7 +33,7 @@ export function ShippingLabelModal({ order, settings, onClose }: ShippingLabelMo
               {settings.storeAddress || 'Ma Lokkhi Super Market, Trishal, Mymensingh'}
             </p>
             <p className="text-[11px] font-mono text-[#141413]">
-              Hotline: {settings.merchantPhone}
+              Hotline: {STORE_CONTACT_PHONE}
             </p>
           </div>
           <button

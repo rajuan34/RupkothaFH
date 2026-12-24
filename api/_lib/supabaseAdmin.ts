@@ -587,10 +587,24 @@ export async function fetchPublicStorefrontMeta(): Promise<{
 
   const [banRes, catRes, redRes, setRes] = await Promise.all([
     client.from('banners').select('*').eq('active', true).order('display_order', { ascending: true }),
-    client.from('categories').select('*').eq('enabled', true).order('display_order', { ascending: true }),
+    client.from('categories').select('*').order('display_order', { ascending: true }),
     client.from('redirects').select('id, source_path, destination_url, status_code, active, hit_count').eq('active', true),
     client.from('settings').select('*').eq('id', 'main').maybeSingle(),
   ]);
+
+  const allCategoryRows =
+    !catRes.error && catRes.data
+      ? catRes.data.map((r) => fromCategoryRow(r as Record<string, unknown>))
+      : [];
+  const enabledCategories = allCategoryRows.filter((r) => r.enabled !== false);
+  const disabledSubcategories = allCategoryRows.filter(
+    (r) =>
+      r.enabled === false &&
+      (String(r.id || '').startsWith('sub-women-') ||
+        String(r.id || '').startsWith('sub-baby-') ||
+        r.description === 'parent:women' ||
+        r.description === 'parent:baby')
+  );
 
   // Only return safe public settings
   let publicSettings: Record<string, unknown> | null = null;
@@ -603,7 +617,8 @@ export async function fetchPublicStorefrontMeta(): Promise<{
     payload: {
       configured: true,
       banners: !banRes.error && banRes.data ? banRes.data.map((r) => fromBannerRow(r as Record<string, unknown>)) : [],
-      categories: !catRes.error && catRes.data ? catRes.data.map((r) => fromCategoryRow(r as Record<string, unknown>)) : [],
+      categories: enabledCategories,
+      disabledSubcategories,
       redirects: !redRes.error && redRes.data ? redRes.data.map((r) => fromRedirectRow(r as Record<string, unknown>)) : [],
       settings: publicSettings,
     },

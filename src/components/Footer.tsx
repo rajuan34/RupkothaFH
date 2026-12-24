@@ -1,6 +1,8 @@
 import React from 'react';
 import { AppView, CategoryFilter, CmsPageSlug, Language, WebsiteSettings } from '../types';
 import { TranslationSet } from '../utils/translations';
+import { STORE_CONTACT_PHONE, STORE_WHATSAPP_NUMBER } from '../data/catalog';
+import { getWhatsAppUrl } from '../utils/customerRisk';
 
 interface FooterProps {
   lang: Language;
@@ -26,7 +28,8 @@ export function Footer({ lang, t, settings, onNavigate, onOpenPage }: FooterProp
         'মা লক্ষ্মী সুপার মার্কেট, ত্রিশাল, ময়মনসিংহ, বাংলাদেশ'
       : settings.storeAddress?.trim() ||
         'Ma Lokkhi Super Market, Trishal, Mymensingh, Bangladesh';
-  const contactPhone = settings.merchantPhone?.trim() || '+880 1961258862';
+  const contactPhone = STORE_CONTACT_PHONE;
+  const whatsappUrl = getWhatsAppUrl(STORE_WHATSAPP_NUMBER);
 
   return (
     <footer className="bg-[#141413] text-[#F4F2EE] border-t border-[#2A2927] no-print">
@@ -89,7 +92,21 @@ export function Footer({ lang, t, settings, onNavigate, onOpenPage }: FooterProp
             </h3>
             <ul className="space-y-2.5 text-sm text-[#E6E3DD]">
               <li>{storeAddress}</li>
-              <li className="tabular-nums">{contactPhone}</li>
+              <li className="tabular-nums">
+                <a href={`tel:+88${contactPhone}`} className="hover:text-white transition-colors">
+                  {contactPhone}
+                </a>
+              </li>
+              <li className="tabular-nums">
+                <a
+                  href={whatsappUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hover:text-white transition-colors"
+                >
+                  WhatsApp: {STORE_WHATSAPP_NUMBER}
+                </a>
+              </li>
               <li className="text-[#B8B4AC] space-y-1">
                 <div>
                   {lang === 'bn'

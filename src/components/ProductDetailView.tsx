@@ -16,6 +16,7 @@ import { CategoryFilter, Language, Product, WebsiteSettings } from '../types';
 import { getSubcategoryLabel, TranslationSet } from '../utils/translations';
 import { copyTextToClipboard, formatBDT } from '../utils/validation';
 import { getWhatsAppUrl } from '../utils/customerRisk';
+import { STORE_WHATSAPP_NUMBER } from '../data/catalog';
 import { getFirstAvailableVariant, ProductCard } from './ProductCard';
 import { ProductImageGallery } from './ProductImageGallery';
 import { ProductReviewsSection } from './ProductReviewsSection';
@@ -236,7 +237,7 @@ export function ProductDetailView({
       .slice(0, 4);
   }, [allProducts, product.id, recentIds, relatedProducts]);
 
-  const whatsappNumber = settings?.merchantPhone?.trim() || '';
+  const whatsappNumber = STORE_WHATSAPP_NUMBER;
   const whatsappUrl = whatsappNumber
     ? getWhatsAppUrl(
         whatsappNumber,

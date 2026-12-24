@@ -745,25 +745,48 @@ export function AdminDashboard({
   };
 
   const handleSaveCategory = async (category: ManagedCategory) => {
+    const isSub = category.id.startsWith('sub-women-') || category.id.startsWith('sub-baby-');
     try {
       await postAdminSyncRaw({ action: 'upsert_category', category });
       await loadSnapshot(true);
       onStorefrontMetaChanged?.();
-      onNotify('success', 'Category saved.');
+      onNotify(
+        'success',
+        isSub
+          ? category.enabled
+            ? 'Subcategory saved.'
+            : 'Subcategory deleted.'
+          : 'Category saved.'
+      );
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Failed to save category.');
+      onNotify(
+        'error',
+        err instanceof Error
+          ? err.message
+          : isSub
+          ? 'Failed to save subcategory.'
+          : 'Failed to save category.'
+      );
       throw err;
     }
   };
 
   const handleDeleteCategory = async (id: string) => {
+    const isSub = id.startsWith('sub-women-') || id.startsWith('sub-baby-');
     try {
       await postAdminSyncRaw({ action: 'delete_category', id });
       setCategories((prev) => prev.filter((c) => c.id !== id));
       onStorefrontMetaChanged?.();
-      onNotify('success', 'Category deleted.');
+      onNotify('success', isSub ? 'Subcategory deleted.' : 'Category deleted.');
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Failed to delete category.');
+      onNotify(
+        'error',
+        err instanceof Error
+          ? err.message
+          : isSub
+          ? 'Failed to delete subcategory.'
+          : 'Failed to delete category.'
+      );
     }
   };
 
@@ -1197,14 +1220,18 @@ export function AdminDashboard({
               products={products}
               orders={orders}
               movements={inventoryMovements}
+              categories={categories}
               canManageProducts={hasPermission('products.manage')}
               canManageInventory={hasPermission('inventory.manage')}
+              canManageCategories={hasPermission('categories.manage')}
               isSyncing={syncing}
               authToken={adminSession.token}
               onSessionExpired={onSessionExpired}
               onSyncDefaultCatalog={() => void handleSyncDefaultCatalog()}
               onSaveProduct={handleSaveProduct}
               onDeleteProduct={handleDeleteProduct}
+              onSaveCategory={handleSaveCategory}
+              onDeleteCategory={handleDeleteCategory}
               onAdjustStock={handleAdjustStock}
               onShowToast={onNotify}
             />
@@ -1213,6 +1240,7 @@ export function AdminDashboard({
           {activeTab === 'categories' && (
             <AdminCategoriesTab
               categories={categories}
+              products={products}
               authToken={adminSession.token}
               onSessionExpired={onSessionExpired}
               onSaveCategory={handleSaveCategory}

@@ -14,10 +14,16 @@ import {
 import {
   BABY_SUBCATEGORIES,
   InventoryMovement,
+  ManagedCategory,
   Order,
   Product,
   WOMEN_SUBCATEGORIES,
 } from '../../types';
+import {
+  makeSubcategoryId,
+  resolveSubcategories,
+  toSubcategoryCategoryRow,
+} from '../../utils/subcategories';
 import { formatBDT } from '../../utils/validation';
 import { SafeImage } from '../SafeImage';
 import { ImageUploadButton } from './ImageUploadButton';
@@ -26,14 +32,18 @@ interface AdminProductsTabProps {
   products: Product[];
   orders: Order[];
   movements: InventoryMovement[];
+  categories?: ManagedCategory[];
   canManageProducts: boolean;
   canManageInventory: boolean;
+  canManageCategories?: boolean;
   isSyncing: boolean;
   authToken?: string;
   onSessionExpired?: () => void;
   onSyncDefaultCatalog: () => void;
   onSaveProduct: (product: Product, isNew: boolean) => Promise<void>;
   onDeleteProduct: (product: Product) => void;
+  onSaveCategory?: (category: ManagedCategory) => Promise<void>;
+  onDeleteCategory?: (id: string) => Promise<void>;
   onAdjustStock: (
     productId: string,
     variantKey: string,
@@ -80,14 +90,18 @@ export function AdminProductsTab({
   products,
   orders,
   movements,
+  categories = [],
   canManageProducts,
   canManageInventory,
+  canManageCategories = false,
   isSyncing,
   authToken,
   onSessionExpired,
   onSyncDefaultCatalog,
   onSaveProduct,
   onDeleteProduct,
+  onSaveCategory,
+  onDeleteCategory,
   onAdjustStock,
   onShowToast,
 }: AdminProductsTabProps) {
@@ -100,6 +114,102 @@ export function AdminProductsTab({
   const [sizesText, setSizesText] = useState('');
   const [imagesText, setImagesText] = useState('');
   const [saving, setSaving] = useState(false);
+  const [showAddSub, setShowAddSub] = useState(false);
+  const [newSubName, setNewSubName] = useState('');
+  const [newSubNameBn, setNewSubNameBn] = useState('');
+  const [subBusy, setSubBusy] = useState(false);
+
+  const { active: activeSubcategories } = useMemo(
+    () => resolveSubcategories(categories),
+    [categories]
+  );
+
+  const getSubOptionsFor = (cat: 'women' | 'baby') => {
+    const dynamic = activeSubcategories.filter((s) => s.parent === cat);
+    if (dynamic.length > 0) return dynamic;
+    const fallback = cat === 'women' ? WOMEN_SUBCATEGORIES : BABY_SUBCATEGORIES;
+    return fallback.map((name, idx) => ({
+      id: makeSubcategoryId(cat, name),
+      parent: cat,
+      name,
+      displayOrder: idx + 1,
+      isDefault: true,
+      enabled: true,
+    }));
+  };
+
+  const handleQuickAddSubcategory = async () => {
+    if (!editing || !onSaveCategory) return;
+    const clean = newSubName.trim();
+    if (!clean) {
+      onShowToast('error', 'Enter a subcategory name.');
+      return;
+    }
+    const existing = activeSubcategories.find(
+      (s) => s.parent === editing.category && s.name.toLowerCase() === clean.toLowerCase()
+    );
+    if (existing) {
+      setEditing({ ...editing, subcategory: existing.name });
+      setShowAddSub(false);
+      setNewSubName('');
+      setNewSubNameBn('');
+      return;
+    }
+    setSubBusy(true);
+    try {
+      await onSaveCategory(
+        toSubcategoryCategoryRow({
+          parent: editing.category,
+          name: clean,
+          nameBn: newSubNameBn.trim(),
+          displayOrder: activeSubcategories.length + 1,
+          enabled: true,
+        })
+      );
+      setEditing({ ...editing, subcategory: clean });
+      setShowAddSub(false);
+      setNewSubName('');
+      setNewSubNameBn('');
+    } finally {
+      setSubBusy(false);
+    }
+  };
+
+  const handleQuickDeleteSubcategory = async () => {
+    if (!editing || !editing.subcategory) return;
+    const target = activeSubcategories.find(
+      (s) =>
+        s.parent === editing.category &&
+        s.name.toLowerCase() === editing.subcategory.trim().toLowerCase()
+    );
+    if (!target) {
+      onShowToast('error', 'Selected subcategory is not in the active list.');
+      return;
+    }
+    setSubBusy(true);
+    try {
+      if (target.isDefault) {
+        if (!onSaveCategory) return;
+        await onSaveCategory(
+          toSubcategoryCategoryRow({
+            id: target.id,
+            parent: target.parent,
+            name: target.name,
+            nameBn: target.nameBn,
+            displayOrder: target.displayOrder,
+            enabled: false,
+          })
+        );
+      } else {
+        if (!onDeleteCategory) return;
+        await onDeleteCategory(target.id);
+      }
+      const remaining = getSubOptionsFor(editing.category).filter((s) => s.id !== target.id);
+      setEditing({ ...editing, subcategory: remaining[0]?.name || '' });
+    } finally {
+      setSubBusy(false);
+    }
+  };
 
   // Quick stock adjustment
   const [adjustTarget, setAdjustTarget] = useState<{
@@ -111,6 +221,7 @@ export function AdminProductsTab({
   const [adjusting, setAdjusting] = useState(false);
 
   const openEditor = (product?: Product) => {
+    const defaultSub = getSubOptionsFor('women')[0]?.name || WOMEN_SUBCATEGORIES[0];
     const p = product
       ? {
           ...product,
@@ -119,12 +230,15 @@ export function AdminProductsTab({
           sizes: [...(product.sizes || [])],
           images: [...(product.images || [])],
         }
-      : EMPTY_PRODUCT();
+      : { ...EMPTY_PRODUCT(), subcategory: defaultSub };
     setEditing(p);
     setIsNew(!product);
     setColorsText(p.colors.join(', '));
     setSizesText(p.sizes.join(', '));
     setImagesText(p.images.join('\n'));
+    setShowAddSub(false);
+    setNewSubName('');
+    setNewSubNameBn('');
   };
 
   const regenerateVariants = () => {
@@ -753,11 +867,11 @@ export function AdminProductsTab({
                     value={editing.category}
                     onChange={(e) => {
                       const cat = e.target.value as 'women' | 'baby';
+                      const nextSubs = getSubOptionsFor(cat);
                       setEditing({
                         ...editing,
                         category: cat,
-                        subcategory:
-                          cat === 'women' ? WOMEN_SUBCATEGORIES[0] : BABY_SUBCATEGORIES[0],
+                        subcategory: nextSubs[0]?.name || '',
                       });
                     }}
                     className="w-full h-10 px-3 border border-[#E6E3DD]"
@@ -767,23 +881,108 @@ export function AdminProductsTab({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs text-[#66635D] mb-1">Subcategory</label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs text-[#66635D]">Subcategory</label>
+                    {canManageCategories && (onSaveCategory || onDeleteCategory) && (
+                      <div className="flex items-center gap-2">
+                        {onSaveCategory && (
+                          <button
+                            type="button"
+                            onClick={() => setShowAddSub((prev) => !prev)}
+                            className="text-[11px] font-medium text-[#141413] hover:text-[#7C1D28] inline-flex items-center gap-0.5"
+                          >
+                            <Plus className="w-3 h-3" />
+                            Add
+                          </button>
+                        )}
+                        {(onDeleteCategory || onSaveCategory) &&
+                          activeSubcategories.some(
+                            (s) =>
+                              s.parent === editing.category &&
+                              s.name.toLowerCase() === editing.subcategory.trim().toLowerCase()
+                          ) && (
+                            <button
+                              type="button"
+                              disabled={subBusy}
+                              onClick={() => void handleQuickDeleteSubcategory()}
+                              title="Delete selected subcategory"
+                              className="text-[11px] text-[#66635D] hover:text-[#7C1D28] inline-flex items-center gap-0.5 disabled:opacity-40"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              Delete
+                            </button>
+                          )}
+                      </div>
+                    )}
+                  </div>
                   <select
                     value={editing.subcategory}
                     onChange={(e) => setEditing({ ...editing, subcategory: e.target.value })}
                     className="w-full h-10 px-3 border border-[#E6E3DD]"
                   >
-                    {(editing.category === 'women'
-                      ? WOMEN_SUBCATEGORIES
-                      : BABY_SUBCATEGORIES
-                    ).map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
+                    {(() => {
+                      const opts = getSubOptionsFor(editing.category).map((s) => s.name);
+                      if (
+                        editing.subcategory &&
+                        !opts.some((n) => n.toLowerCase() === editing.subcategory.toLowerCase())
+                      ) {
+                        opts.unshift(editing.subcategory);
+                      }
+                      return opts.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ));
+                    })()}
                   </select>
                 </div>
               </div>
+
+              {showAddSub && canManageCategories && onSaveCategory && (
+                <div className="p-3.5 bg-[#FAFAF8] border border-[#E6E3DD] grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2.5 items-end">
+                  <div>
+                    <label className="block text-[11px] text-[#66635D] mb-1">
+                      New {editing.category === 'women' ? 'Women' : 'Baby'} Subcategory (EN) *
+                    </label>
+                    <input
+                      value={newSubName}
+                      onChange={(e) => setNewSubName(e.target.value)}
+                      placeholder="e.g. Bridal Sarees"
+                      className="w-full h-9 px-3 bg-white border border-[#E6E3DD] text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-[#66635D] mb-1">Name (BN)</label>
+                    <input
+                      value={newSubNameBn}
+                      onChange={(e) => setNewSubNameBn(e.target.value)}
+                      placeholder="বাংলা নাম (ঐচ্ছিক)"
+                      className="w-full h-9 px-3 bg-white border border-[#E6E3DD] text-xs"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={subBusy}
+                      onClick={() => void handleQuickAddSubcategory()}
+                      className="h-9 px-3 bg-[#141413] text-white text-xs font-medium disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {subBusy ? 'Adding...' : 'Save'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAddSub(false);
+                        setNewSubName('');
+                        setNewSubNameBn('');
+                      }}
+                      className="h-9 px-2.5 border border-[#E6E3DD] bg-white text-xs text-[#66635D] hover:text-[#141413]"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Pricing + Cost / Margin */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-4 bg-[#FAFAF8] border border-[#E6E3DD]">

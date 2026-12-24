@@ -1,18 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { SlidersHorizontal } from 'lucide-react';
 import {
-  BABY_SUBCATEGORIES,
   CategoryFilter,
   Language,
+  ManagedCategory,
   Product,
   SortOption,
-  WOMEN_SUBCATEGORIES,
 } from '../types';
-import { getSubcategoryLabel, TranslationSet } from '../utils/translations';
+import { getDisplaySubcategoryLabel, resolveSubcategories } from '../utils/subcategories';
+import { TranslationSet } from '../utils/translations';
 import { ProductCard } from './ProductCard';
 
 interface CatalogViewProps {
   products: Product[];
+  categories?: ManagedCategory[];
+  disabledSubcategories?: ManagedCategory[];
   lang: Language;
   t: TranslationSet;
   selectedCategory: CategoryFilter;
@@ -29,6 +31,8 @@ interface CatalogViewProps {
 
 export function CatalogView({
   products,
+  categories = [],
+  disabledSubcategories = [],
   lang,
   t,
   selectedCategory,
@@ -45,11 +49,20 @@ export function CatalogView({
   const [sortBy, setSortBy] = useState<SortOption>('featured');
   const [inStockOnly, setInStockOnly] = useState(false);
 
+  const resolvedSubcategories = useMemo(
+    () => resolveSubcategories(categories, disabledSubcategories).active,
+    [categories, disabledSubcategories]
+  );
+
   const subcategories = useMemo(() => {
-    if (selectedCategory === 'women') return [...WOMEN_SUBCATEGORIES];
-    if (selectedCategory === 'baby') return [...BABY_SUBCATEGORIES];
-    return [...WOMEN_SUBCATEGORIES, ...BABY_SUBCATEGORIES];
-  }, [selectedCategory]);
+    const list =
+      selectedCategory === 'women'
+        ? resolvedSubcategories.filter((s) => s.parent === 'women')
+        : selectedCategory === 'baby'
+        ? resolvedSubcategories.filter((s) => s.parent === 'baby')
+        : resolvedSubcategories;
+    return Array.from(new Set(list.map((s) => s.name)));
+  }, [selectedCategory, resolvedSubcategories]);
 
   const filtered = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -218,7 +231,7 @@ export function CatalogView({
                   : 'border-transparent text-[#66635D] hover:text-[#141413]'
               }`}
             >
-              {getSubcategoryLabel(sub, lang)}
+              {getDisplaySubcategoryLabel(sub, lang, resolvedSubcategories)}
             </button>
           ))}
         </div>

@@ -1,6 +1,7 @@
 import React from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { CmsPageSlug, Language, WebsiteSettings } from '../types';
+import { STORE_CONTACT_PHONE, STORE_WHATSAPP_NUMBER } from '../data/catalog';
 
 interface CmsPageViewProps {
   slug: CmsPageSlug;
@@ -22,8 +23,8 @@ export function CmsPageView({ slug, lang, settings, onBack }: CmsPageViewProps) 
       body:
         (isBn ? settings.contactInfoBn || settings.contactInfo : settings.contactInfo) ||
         (isBn
-          ? `ঠিকানা: ${settings.storeAddressBn || 'মা লক্ষ্মী সুপার মার্কেট, ত্রিশাল, ময়মনসিংহ, বাংলাদেশ'}\nফোন: ${settings.merchantPhone}\nসময়সূচি: শনি–বৃহস্পতি সকাল ১০:০০ – রাত ৯:৩০ · শুক্রবার দুপুর ৩:৩০ – রাত ৯:৩০`
-          : `Address: ${settings.storeAddress || 'Ma Lokkhi Super Market, Trishal, Mymensingh, Bangladesh'}\nPhone: ${settings.merchantPhone}\nHours: Sat–Thu, 10 AM – 9:30 PM · Friday: 3:30 PM – 9:30 PM`),
+          ? `ঠিকানা: ${settings.storeAddressBn || 'মা লক্ষ্মী সুপার মার্কেট, ত্রিশাল, ময়মনসিংহ, বাংলাদেশ'}\nফোন: ${STORE_CONTACT_PHONE}\nহোয়াটসঅ্যাপ (WhatsApp Business): ${STORE_WHATSAPP_NUMBER}\nসময়সূচি: শনি–বৃহস্পতি সকাল ১০:০০ – রাত ৯:৩০ · শুক্রবার দুপুর ৩:৩০ – রাত ৯:৩০`
+          : `Address: ${settings.storeAddress || 'Ma Lokkhi Super Market, Trishal, Mymensingh, Bangladesh'}\nPhone: ${STORE_CONTACT_PHONE}\nWhatsApp Business: ${STORE_WHATSAPP_NUMBER}\nHours: Sat–Thu, 10 AM – 9:30 PM · Friday: 3:30 PM – 9:30 PM`),
     },
     'delivery-policy': {
       title: isBn ? 'ডেলিভারি নীতিমালা' : 'Delivery Policy',

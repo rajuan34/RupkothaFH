@@ -66,7 +66,7 @@ export function buildFallbackSupportReply(message: string, language: 'en' | 'bn'
     ) {
       return 'বর্তমানে RUPKOTHA10 কোডে ১০% ছাড় (ন্যূনতম ৳২,০০০ অর্ডারে) এবং EID500 কোডে ৳৫০০ ছাড় (ন্যূনতম ৳৫,০০০ অর্ডারে) পাওয়া যাচ্ছে।';
     }
-    return 'রূপকথায় স্বাগতম। ঠিকানা: মা লক্ষ্মী সুপার মার্কেট, ত্রিশাল, ময়মনসিংহ। অর্ডার, ডেলিভারি চার্জ (সারা বাংলাদেশে ফ্ল্যাট ৳১৬০), পেমেন্ট (বিকাশ ও নগদ পার্সোনাল: 01795465214, বাংলা কিউআর, ক্যাশ অন ডেলিভারি) বা সাইজ গাইড সম্পর্কে জানতে লিখুন। সরাসরি কথা বলতে কল করুন: +880 1961258862 (শনি–বৃহস্পতি: সকাল ১০টা – রাত ৯:৩০টা, শুক্রবার: দুপুর ৩:৩০ – রাত ৯:৩০টা)।';
+    return 'রূপকথায় স্বাগতম। ঠিকানা: মা লক্ষ্মী সুপার মার্কেট, ত্রিশাল, ময়মনসিংহ। অর্ডার, ডেলিভারি চার্জ (সারা বাংলাদেশে ফ্ল্যাট ৳১৬০), পেমেন্ট (বিকাশ ও নগদ পার্সোনাল: 01795465214, বাংলা কিউআর, ক্যাশ অন ডেলিভারি) বা সাইজ গাইড সম্পর্কে জানতে লিখুন। সরাসরি কথা বলতে বা WhatsApp Business-এ মেসেজ করতে যোগাযোগ করুন: 01961258862 (শনি–বৃহস্পতি: সকাল ১০টা – রাত ৯:৩০টা, শুক্রবার: দুপুর ৩:৩০ – রাত ৯:৩০টা)।';
   }
 
   if (
@@ -118,7 +118,7 @@ export function buildFallbackSupportReply(message: string, language: 'en' | 'bn'
   ) {
     return 'Current codes you can apply in your bag: RUPKOTHA10 for 10% off orders over ৳2,000, and EID500 for ৳500 off orders over ৳5,000.';
   }
-  return 'Thank you for contacting Rupkotha (Ma Lokkhi Super Market, Trishal, Mymensingh). I can help with delivery (flat ৳160 nationwide across Bangladesh), payment methods (Personal bKash/Nagad: 01795465214, Bangla QR, COD with ৳160 advance), size guides, order tracking, or returns. Reach us at +880 1961258862 (Sat–Thu: 10 AM – 9:30 PM, Friday: 3:30 PM – 9:30 PM).';
+  return 'Thank you for contacting Rupkotha (Ma Lokkhi Super Market, Trishal, Mymensingh). I can help with delivery (flat ৳160 nationwide across Bangladesh), payment methods (Personal bKash/Nagad: 01795465214, Bangla QR, COD with ৳160 advance), size guides, order tracking, or returns. Reach us by phone or WhatsApp Business at 01961258862 (Sat–Thu: 10 AM – 9:30 PM, Friday: 3:30 PM – 9:30 PM).';
 }
 
 function sanitizeHistory(raw: unknown): SupportHistoryItem[] {
@@ -196,7 +196,7 @@ Store facts:
 - Returns: 7-day easy exchange/return for unworn items with original tags.
 - Sizing: Women S–XXL (chest 36"–44"); Baby 0–3 months to 3–4 years.
 - Promo codes: RUPKOTHA10 (10% off ৳2,000+), EID500 (৳500 off ৳5,000+).
-- Contact & Support hours: +880 1961258862 · Sat–Thu, 10 AM – 9:30 PM; Friday: 3:30 PM – 9:30 PM.
+- Contact & WhatsApp Business: 01961258862 (+880 1961258862) · Sat–Thu, 10 AM – 9:30 PM; Friday: 3:30 PM – 9:30 PM.
 Never mention AI, language models, deepseek, groq, or progga. Respond naturally, warmly, and concisely in ${language === 'bn' ? 'Bangla (বাংলা)' : 'English'}.`,
           },
           ...history,

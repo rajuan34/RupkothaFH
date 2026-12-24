@@ -9,6 +9,7 @@ import {
   CmsPageSlug,
   Coupon,
   Language,
+  ManagedCategory,
   Order,
   Product,
   StaffRole,
@@ -93,6 +94,8 @@ function StorefrontApp() {
   const [currentView, setCurrentView] = useState<AppView>(initialRoute.view);
   const [cmsSlug, setCmsSlug] = useState<CmsPageSlug>(initialRoute.pageSlug || 'about');
   const [banners, setBanners] = useState<Banner[]>([]);
+  const [storefrontCategories, setStorefrontCategories] = useState<ManagedCategory[]>([]);
+  const [disabledSubcategories, setDisabledSubcategories] = useState<ManagedCategory[]>([]);
   const [redirects, setRedirects] = useState<UrlRedirect[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>(initialRoute.category);
   const [selectedSubcategory, setSelectedSubcategory] = useState<string>(initialRoute.subcategory);
@@ -172,10 +175,23 @@ function StorefrontApp() {
   const loadStorefrontMeta = useCallback(() => {
     fetch('/api/storefront-meta', { headers: { Accept: 'application/json' }, cache: 'no-store' })
       .then(async (res) => (res.ok ? res.json() : null))
-      .then((data: { banners?: Banner[]; redirects?: UrlRedirect[]; settings?: Partial<WebsiteSettings> } | null) => {
-        if (!data) return;
-        if (Array.isArray(data.banners)) setBanners(data.banners);
-        if (Array.isArray(data.redirects)) setRedirects(data.redirects);
+      .then(
+        (
+          data: {
+            banners?: Banner[];
+            categories?: ManagedCategory[];
+            disabledSubcategories?: ManagedCategory[];
+            redirects?: UrlRedirect[];
+            settings?: Partial<WebsiteSettings>;
+          } | null
+        ) => {
+          if (!data) return;
+          if (Array.isArray(data.banners)) setBanners(data.banners);
+          if (Array.isArray(data.categories)) setStorefrontCategories(data.categories);
+          if (Array.isArray(data.disabledSubcategories)) {
+            setDisabledSubcategories(data.disabledSubcategories);
+          }
+          if (Array.isArray(data.redirects)) setRedirects(data.redirects);
         if (data.settings) {
           const nextMetaSettings = data.settings;
           setSettings((prev) => {
@@ -894,6 +910,8 @@ function StorefrontApp() {
         {currentView === 'catalog' && (
           <CatalogView
             products={products}
+            categories={storefrontCategories}
+            disabledSubcategories={disabledSubcategories}
             lang={lang}
             t={t}
             selectedCategory={selectedCategory}

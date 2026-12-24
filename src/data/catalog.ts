@@ -223,3 +223,6 @@ export const INITIAL_SETTINGS: WebsiteSettings = {
   merchantPhone: '01795465214',
   supportEmail: 'support@rupkothafashion.com',
 };
+
+export const STORE_CONTACT_PHONE = '01961258862';
+export const STORE_WHATSAPP_NUMBER = '01961258862';
